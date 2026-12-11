@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="fr" data-theme="light" data-toolbar="both">
+<head>
+<meta charset="utf-8">
+<!-- the page manages its own light / dark / etap themes: stops the browser's
+     automatic dark mode from inverting the light theme (black sheet, hidden symbols) -->
+<meta name="color-scheme" content="light dark">
+<title data-i18n="app.title">EtapX — Éditeur de schémas</title>
+<link rel="stylesheet" href="/styles.css">
+<!-- shared components (buttons, fields, tables, badges...) for every module: DESIGN.md -->
+<link rel="stylesheet" href="/components.css">
+<!-- loaded in <head> (not deferred): applies the saved theme / toolbar mode /
+     language to <html> before first paint, and defines t() for app.js -->
+<script src="/i18n.js"></script>
+<script src="/version.js"></script>  <!-- product version (YY).nn.yy.zzzz, bottom left (version.py) -->
+<script src="/auth.js"></script>  <!-- organisations: the session (sign-in page when there is none) -->
+<!-- start-up in the module used last time (catalog_module.js switches to it once the page is loaded): until
+     then the EtapX Schematic workspace and its name are not shown, so that it does not flash on « Back to EtapX »
+     or a reload; catalog_module.js setModule removes data-booting (10 s at most, whatever happens) -->
+<script>
+(function () {
+  try {
+    var m = localStorage.getItem("electra.module");
+    if (m && m !== "design") {
+      var d = document.documentElement;
+      d.setAttribute("data-booting", m);
+      setTimeout(function () { d.removeAttribute("data-booting"); }, 10000);
+    }
+  } catch (e) { /* storage unavailable: EtapX Schematic, as before */ }
+})();
+</script>
+<style>
+html[data-booting] body > :not(#titlebar), html[data-booting] #tbar-module-name, html[data-booting] .tbar-tagline { visibility: hidden; }
+</style>
+</head>
+<body>
+
+<!-- title bar: brand, tagline, notifications / settings / identity (titlebar.js) -->
+<div id="titlebar" role="banner">
+  <div class="tbar-brand">
+    <span class="tbar-logo" aria-label="etap">etap</span>
+    <span class="tbar-sep" aria-hidden="true"></span>
+    <!-- module switcher (catalog_module.js): EtapX Schematic (schematic editor) | EtapX Catalog (functions) | EtapX Model (project data) | EtapX 3DInsight (3D layouts) -->
+    <div class="tbar-slot tbar-module-slot">
+      <button type="button" class="tbar-product tbar-module" id="tbar-module" aria-haspopup="menu" aria-expanded="false"
+              data-i18n-title="mod.switch.tip" title="Changer de module">
+        <span id="tbar-module-name">EtapX Schematic</span>
+        <svg class="tbar-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+      </button>
+    </div>
+  </div>
+  <div class="tbar-tagline" data-i18n="tbar.tagline">Conception électrique intelligente, assistée par l'IA.</div>
+  <div class="tbar-actions">
+    <div class="tbar-slot">
+      <button type="button" class="tbar-icon" id="btn-docs" data-i18n-title="doc.tip" title="Documentation">
+        <svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M8 7h7M8 11h7"/></svg>
+      </button>
+    </div>
+    <div class="tbar-slot">
+      <button type="button" class="tbar-icon" id="tbar-notif" data-i18n-title="tbar.notif.tip" title="Notifications">
+        <svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>
+        <span class="tbar-badge" hidden>0</span>
+      </button>
+    </div>
+    <div class="tbar-slot">
+      <button type="button" class="tbar-icon" id="tbar-settings" data-i18n-title="tbar.settings.tip" title="Paramètres">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>
+      </button>
+    </div>
+    <div class="tbar-slot">
+      <button type="button" class="tbar-avatar" id="tbar-identity" data-i18n-title="tbar.identity.tip" title="Identité"></button>
+    </div>
+  </div>
+</div>
+
+<header id="toolbar">
+  <div class="tb-group">
+    <button class="tb-button" id="btn-new-project" data-i18n-title="tb.newproject.tip" title="Créer un projet EtapX Schematic vide">
+      <svg class="tb-icon" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M12 12v6M9 15h6"/></svg>
+      <span class="tb-text" data-i18n="tb.newproject">Nouveau projet</span>
+    </button>
+    <label class="tb-button" data-i18n-title="tb.import.tip" title="Importer un projet existant">
+      <svg class="tb-icon" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+      <span class="tb-text" data-i18n="tb.import">Import</span>
+      <input type="file" id="file-input" accept=".qet,application/xml,text/xml" hidden>
+    </label>
+    <select id="project-select" data-i18n-title="tb.project.tip" title="Projet ouvert"></select>
+  </div>
+
+  <div class="tb-group">
+    <button class="tb-button" id="btn-undo" data-i18n-title="tb.undo.tip" title="Annuler (Ctrl+Z)" disabled>↶</button>
+    <button class="tb-button" id="btn-redo" data-i18n-title="tb.redo.tip" title="Rétablir (Ctrl+Y)" disabled>↷</button>
+  </div>
+
+  <div class="tb-group" id="mode-group">
+    <button class="tb-button mode-btn active" data-mode="select" data-i18n-title="tb.select.tip" title="Sélectionner / inspecter un composant">
+      <svg class="tb-icon" viewBox="0 0 24 24"><path d="M5 3l14 7-6.2 1.8L11 18z"/></svg>
+      <span class="tb-text" data-i18n="tb.select">Sélection</span>
+    </button>
+    <button class="tb-button mode-btn" data-mode="add" data-i18n-title="tb.add.tip" title="Ajouter un symbole sur ce folio">
+      <svg class="tb-icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      <span class="tb-text" data-i18n="tb.add">Symbole</span>
+    </button>
+    <button class="tb-button mode-btn" data-mode="connect" data-i18n-title="tb.connect.tip" title="Cliquer deux bornes à relier">
+      <svg class="tb-icon" viewBox="0 0 24 24"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="12" r="2.5"/><path d="M7.5 12h9"/></svg>
+      <span class="tb-text" data-i18n="tb.connect">Connecter</span>
+    </button>
+    <button class="tb-button tb-toggle" id="autoconnect-toggle" type="button" aria-pressed="false" data-i18n-title="ac.tip" title="Auto-connexion : relier automatiquement les bornes libres alignées qui se font face">
+      <svg class="tb-icon" viewBox="0 0 24 24"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="12" r="2.5"/><path d="M7.5 12h3M13.5 12h3"/><path d="M12 4l-1.5 5h3L12 20" /></svg>
+      <span class="tb-text" data-i18n="ac.label">Auto-connexion</span>
+    </button>
+    <button class="tb-button mode-btn" data-mode="text" data-i18n-title="tb.text.tip" title="Ajouter un champ de texte (cliquer sur le folio)">
+      <svg class="tb-icon" viewBox="0 0 24 24"><path d="M5 6V4h14v2M12 4v16M9 20h6"/></svg>
+      <span class="tb-text" data-i18n="tb.text">Texte</span>
+    </button>
+    <label class="tb-button tb-select" data-i18n-title="tb.shape.tip" title="Ajouter une forme (cliquer-glisser sur le folio)">
+      <svg class="tb-icon" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1"/></svg>
+      <select id="shape-mode">
+        <option value="" data-i18n="tb.shape">Forme…</option>
+        <option value="Line" data-i18n="tb.shape.line">Ligne</option>
+        <option value="Rectangle" data-i18n="tb.shape.rect">Rectangle</option>
+        <option value="Ellipse" data-i18n="tb.shape.ellipse">Ellipse</option>
+      </select>
+    </label>
+  </div>
+
+  <div class="tb-group" id="zoom-group">
+    <button class="tb-button" id="zoom-out" data-i18n-title="zoom.out.tip" title="Zoom arrière (Ctrl+−, Ctrl+molette)">−</button>
+    <span id="zoom-label" class="zoom-label">100 %</span>
+    <button class="tb-button" id="zoom-in" data-i18n-title="zoom.in.tip" title="Zoom avant (Ctrl++, Ctrl+molette)">+</button>
+    <button class="tb-button" id="zoom-fit" data-i18n-title="zoom.fit.tip" title="Zoom adapté au folio (Ctrl+0)"><span class="tb-text" data-i18n="zoom.fit">Ajuster</span><svg class="tb-icon" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+    <button class="tb-button" id="zoom-content" data-i18n-title="zoom.content.tip" title="Zoom sur le contenu"><span class="tb-text" data-i18n="zoom.content">Contenu</span><svg class="tb-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg></button>
+    <button class="tb-button" id="zoom-real" data-i18n-title="zoom.real.tip" title="Pas de zoom (100 %)">1:1</button>
+    <button class="tb-button active" id="btn-grid" data-i18n-title="grid.tip" title="Afficher / masquer les limites des cases">▦</button>
+  </div>
+
+  <div class="tb-group">
+    <button class="tb-button" id="btn-drc" data-i18n-title="tb.drc.tip" title="Lancer le contrôle de règles (DRC)">
+      <svg class="tb-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.8 2.8 5.7-5.8"/></svg>
+      <span class="tb-text" data-i18n="tb.drc">DRC</span>
+    </button>
+    <button class="tb-button" id="btn-bom" data-i18n-title="tb.bom.tip" title="Nomenclature (bill of materials)">
+      <svg class="tb-icon" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></svg>
+      <span class="tb-text" data-i18n="tb.bom">Nomenclature</span>
+    </button>
+    <button class="tb-button" id="btn-history" data-i18n-title="tb.history.tip" title="Historique des révisions">
+      <svg class="tb-icon" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6L3.5 8.5"/><path d="M3.5 3.5v5h5"/><path d="M12 7.5V12l3 2"/></svg>
+      <span class="tb-text" data-i18n="tb.history">Historique</span>
+    </button>
+    <a class="tb-button" id="btn-export" data-i18n-title="tb.export.tip" title="Réexporter ce projet en .qet">
+      <svg class="tb-icon" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+      <span class="tb-text" data-i18n="tb.export">Exporter .qet</span>
+    </a>
+    <a class="tb-button" id="btn-svg" target="etapx-svg" data-i18n-title="tb.svg.tip" title="Rendu fidèle du folio en SVG">
+      <svg class="tb-icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 17l-5-5-9 8"/></svg>
+      <span class="tb-text" data-i18n="tb.svg">Rendu SVG</span>
+    </a>
+    <button class="tb-button" id="btn-print" data-i18n-title="tb.print.tip" title="Imprimer ou enregistrer en PDF tous les folios">
+      <svg class="tb-icon" viewBox="0 0 24 24"><path d="M7 9V3h10v6M7 17H4v-7h16v7h-3M7 14h10v7H7z"/></svg>
+      <span class="tb-text" data-i18n="tb.print">Imprimer / PDF</span>
+    </button>
+    <label class="tb-button tb-select" data-i18n-title="tb.csv.tip" title="Exports CSV (séparateur ;)">
+      <svg class="tb-icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16"/></svg>
+      <select id="csv-export">
+        <option value="" data-i18n="csv.placeholder">Exports CSV…</option>
+        <option value="bom" data-i18n="csv.bom">Nomenclature regroupée (BOM)</option>
+        <option value="nomenclature" data-i18n="csv.nomenclature">Liste des éléments</option>
+        <option value="wiring" data-i18n="csv.wiring">Liste de câblage</option>
+        <option value="terminals" data-i18n="csv.terminals">Borniers</option>
+        <option value="conductors" data-i18n="csv.conductors">Numéros de conducteurs</option>
+        <option value="summary" data-i18n="csv.summary">Sommaire des folios</option>
+        <option value="references" data-i18n="csv.references">Repères</option>
+      </select>
+    </label>
+  </div>
+
+  <!-- display preferences: toolbar mode, theme, language (saved per browser) -->
+  <div class="tb-group tb-settings">
+    <button class="tb-button" id="btn-prefs" aria-haspopup="true" aria-expanded="false" data-i18n-title="set.tip" title="Préférences d'affichage">
+      <svg class="tb-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>
+      <span class="tb-text" data-i18n="set.title">Affichage</span>
+    </button>
+    <div id="prefs-menu" class="prefs-menu" role="menu" hidden>
+      <label class="pref-row">
+        <span data-i18n="set.display.tip">Affichage du bandeau</span>
+        <select id="pref-toolbar">
+          <option value="text" data-i18n="set.display.text">Texte</option>
+          <option value="both" data-i18n="set.display.both">Icônes + texte</option>
+          <option value="icons" data-i18n="set.display.icons">Icônes</option>
+        </select>
+      </label>
+      <label class="pref-row">
+        <span data-i18n="set.theme.tip">Thème</span>
+        <select id="pref-theme">
+          <option value="light" data-i18n="set.theme.light">Clair</option>
+          <option value="dark" data-i18n="set.theme.dark">Sombre</option>
+          <option value="etap" data-i18n="set.theme.etap">Charte etap</option>
+          <option value="copper" data-i18n="set.theme.copper">Cuivre</option>
+        </select>
+      </label>
+      <label class="pref-row">
+        <span data-i18n="set.lang.tip">Langue</span>
+        <select id="pref-lang"></select>
+      </label>
+      <button type="button" id="dock-reset" class="pref-action" data-i18n="dock.reset">Réinitialiser la disposition des panneaux</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <!-- dockable panels: docked in a side area, or floating windows (dock.js) -->
+  <aside id="sidebar-left" class="dock-area" data-side="left">
+    <section class="dock-panel" data-dock="explorer">
+    <header class="dock-head" data-i18n-title="dock.hint">
+      <span class="dock-grip" aria-hidden="true">⋮⋮</span>
+      <span class="dock-title" data-i18n="side.explorer">Explorateur</span>
+      <button class="dock-btn" data-act="collapse" data-i18n-title="dock.collapse"><svg viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
+      <button class="dock-btn" data-act="float" data-i18n-title="dock.float"><svg viewBox="0 0 16 16"><rect x="5" y="2.5" width="8.5" height="7" rx="1"/><path d="M3 6v6.5a1 1 0 0 0 1 1h6.5"/></svg></button>
+    </header>
+      <div class="dock-body">
+        <div id="folio-tabs" class="explorer"></div>
+      </div>
+    </section>
+    <section class="dock-panel" data-dock="palette">
+    <header class="dock-head" data-i18n-title="dock.hint">
+      <span class="dock-grip" aria-hidden="true">⋮⋮</span>
+      <span class="dock-title" data-i18n="side.palette">Palette de symboles</span>
+      <button class="dock-btn" data-act="collapse" data-i18n-title="dock.collapse"><svg viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
+      <button class="dock-btn" data-act="float" data-i18n-title="dock.float"><svg viewBox="0 0 16 16"><rect x="5" y="2.5" width="8.5" height="7" rx="1"/><path d="M3 6v6.5a1 1 0 0 0 1 1h6.5"/></svg></button>
+    </header>
+      <div class="dock-body">
+        <input type="text" id="palette-search" class="palette-search" data-i18n-placeholder="palette.search.ph" placeholder="Rechercher (disjoncteur, contact NO…)">
+        <div id="palette-meta" class="palette-meta"></div>
+        <div id="symbol-palette" class="symbol-palette"></div>
+      </div>
+    </section>
+    <section class="dock-panel" data-dock="devices">
+    <header class="dock-head" data-i18n-title="dock.hint">
+      <span class="dock-grip" aria-hidden="true">⋮⋮</span>
+      <span class="dock-title" data-i18n="side.devices">Composants du folio</span>
+      <button class="dock-btn" data-act="collapse" data-i18n-title="dock.collapse"><svg viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
+      <button class="dock-btn" data-act="float" data-i18n-title="dock.float"><svg viewBox="0 0 16 16"><rect x="5" y="2.5" width="8.5" height="7" rx="1"/><path d="M3 6v6.5a1 1 0 0 0 1 1h6.5"/></svg></button>
+    </header>
+      <div class="dock-body">
+        <div id="device-list"></div>
+      </div>
+    </section>
+  </aside>
+
+  <!-- second dock column on the left (hidden while empty; dock.js) -->
+  <aside id="sidebar-left2" class="dock-area empty" data-side="left2"></aside>
+
+  <section id="canvas-wrap">
+    <div id="status-bar" data-i18n="status.initial">Importez un fichier EtapX Schematic pour commencer, ou choisissez un projet déjà ouvert.</div>
+    <svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
+    <div id="coords" class="coords" data-i18n-title="coords.tip" title="Case de la grille et coordonnées sous le curseur"></div>
+  </section>
+
+  <aside id="sidebar-right">
+    <div id="dock-right" class="dock-area" data-side="right"></div>
+    <div class="panel-tabs">
+      <button class="panel-tab" data-panel="assistant" style="white-space: nowrap" data-i18n-title="tab.assistant.tip" title="etap AI assistant : créer un projet, des folios, un schéma"><em class="brand-etap" style="color: #e4002b; font-weight: 700">etap</em> AI assistant</button>
+      <button class="panel-tab active" data-panel="inspector" data-i18n="tab.inspector">Inspecteur</button>
+      <button class="panel-tab" data-panel="drc" data-i18n="tab.drc">DRC</button>
+      <button class="panel-tab" data-panel="bom" data-i18n="tab.bom">Nomenclature</button>
+      <button class="panel-tab" data-panel="history" data-i18n="tab.history">Historique</button>
+      <button class="panel-tab" data-panel="qet" data-i18n="tab.qet">EtapX Schematic</button>
+    </div>
+    <div id="panel-assistant" class="panel-content">
+      <div class="ai-head">
+        <span id="ai-backend" class="ai-badge">…</span>
+        <button id="ai-new-session" class="ai-link" data-i18n="ai.new">Nouvelle conversation</button>
+      </div>
+      <div id="ai-log" class="ai-log" aria-live="polite"></div>
+      <div id="ai-suggestions" class="ai-suggestions"></div>
+      <form id="ai-form" class="ai-form">
+        <textarea id="ai-input" rows="3" data-i18n-placeholder="ai.input.ph" placeholder="Ex. : Crée un projet « Station de pompage » avec deux départs moteurs directs 7,5 kW et une alimentation 24 VDC"></textarea>
+        <button type="submit" id="ai-send" class="primary" data-i18n="ai.send">Envoyer</button>
+      </form>
+    </div>
+    <div id="panel-inspector" class="panel-content active">
+      <p class="hint" data-i18n="hint.select">Sélectionnez un composant sur le schéma.</p>
+    </div>
+    <div id="panel-drc" class="panel-content"></div>
+    <div id="panel-bom" class="panel-content"></div>
+    <div id="panel-history" class="panel-content"></div>
+    <div id="panel-qet" class="panel-content">
+      <div class="qet-actions">
+        <button data-qet="xrefs" data-i18n="qet.xrefs">Renvois croisés</button>
+        <button data-qet="reports" data-i18n="qet.reports">Renvois de folio</button>
+        <button data-qet="wiring" data-i18n="qet.wiring">Câblage</button>
+        <button data-qet="strips" data-i18n="qet.strips">Borniers</button>
+        <button data-qet="potentials" data-i18n="qet.potentials">Potentiels</button>
+        <button data-qet="folio" data-i18n="qet.folio">Cartouche</button>
+        <button data-qet="tree" data-i18n="qet.tree">Arbre = / +</button>
+      </div>
+      <div class="qet-search">
+        <input type="text" id="qet-search-q" data-i18n-placeholder="qet.search.ph" placeholder="Rechercher (repère, fonction, n° de fil…)">
+        <input type="text" id="qet-search-r" data-i18n-placeholder="qet.replace.ph" placeholder="Remplacer par (optionnel)">
+        <button id="qet-search-go" data-i18n="qet.search.go">Rechercher</button>
+        <button id="qet-replace-go" class="danger" data-i18n="qet.replace.go">Remplacer tout</button>
+      </div>
+      <div class="qet-actions">
+        <button id="qet-autonum-el" data-i18n="qet.numel" data-i18n-title="qet.numel.tip" title="Numérotation automatique des éléments (formules, règles)">Numérotation…</button>
+        <button id="qet-autonum-cond" data-i18n="qet.numwires" data-i18n-title="qet.numwires.tip" title="Numéroter les conducteurs (un n° par potentiel)">Numéroter les fils…</button>
+        <button id="qet-reset-cond" data-i18n="qet.resetwires" data-i18n-title="qet.resetwires.tip" title="Réinitialiser le tracé de tous les fils du folio">Réinitialiser les fils</button>
+      </div>
+      <div id="qet-output"><p class="hint" data-i18n="qet.hint">Fonctions EtapX Schematic : renvois, câblage, borniers, recherche, numérotation.</p></div>
+    </div>
+  </aside>
+</main>
+
+<!-- EtapX Catalog module (catalog_module.js): shown instead of the toolbar + editor -->
+<section id="catalog-view" hidden>
+  <nav class="cat-side dock-panel cat-dock" aria-label="Catalogue">
+    <header class="dock-head" data-i18n-title="dock.hint">
+      <span class="dock-grip" aria-hidden="true">⋮⋮</span>
+      <span class="dock-title" data-i18n="cat.dock.title">Fonctions</span>
+      <button class="dock-btn" data-act="collapse" data-i18n-title="dock.collapse"><svg viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
+      <button class="dock-btn" data-act="float" data-i18n-title="dock.float"><svg viewBox="0 0 16 16"><rect x="5" y="2.5" width="8.5" height="7" rx="1"/><path d="M3 6v6.5a1 1 0 0 0 1 1h6.5"/></svg></button>
+    </header>
+    <div class="dock-body cat-dock-body">
+      <div class="cat-tabs" role="tablist">
+        <button type="button" class="cat-tab" data-cat-tab="ref" role="tab" data-i18n="cat.tab.ref">Fonctions de référence</button>
+        <button type="button" class="cat-tab" data-cat-tab="mine" role="tab" data-i18n="cat.tab.mine">Schémas types</button>
+        <button type="button" class="cat-tab" data-cat-tab="parts" role="tab" data-i18n="cat.tab.parts">Équipements</button>
+        <button type="button" class="cat-tab" data-cat-tab="ops" role="tab" data-i18n="cat.tab.ops">Opérations</button>
+      </div>
+      <input type="text" id="cat-search" class="palette-search" data-i18n-placeholder="cat.search.ph" placeholder="Rechercher une fonction…">
+      <label class="cat-toggle cat-fn-only"><input type="checkbox" id="cat-only-schema"><span data-i18n="cat.onlySchema">Avec schéma uniquement</span></label>
+      <ul id="cat-categories" class="cat-categories cat-fn-only"></ul>
+    </div>
+  </nav>
+  <div class="col-splitter cat-split" data-split="side" role="separator" aria-orientation="vertical" data-i18n-title="cat.resize.tip" title="Glisser pour redimensionner · double-clic pour rétablir"></div>
+  <div class="cat-main">
+    <div id="cat-functions" class="cat-pane active">
+      <header class="cat-head cat-head-row">
+        <div>
+          <h2 id="cat-title" data-i18n="cat.title">Catalogue de fonctions</h2>
+          <p class="cat-sub" data-i18n="cat.sub">Fonctions standard d'une installation IEC et vos propres fonctions, utilisables dans tous les projets.</p>
+        </div>
+        <button type="button" class="primary cat-new" id="cat-new"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span data-i18n="cat.new">Nouvelle fonction</span></button>
+      </header>
+      <div id="cat-grid" class="cat-grid"></div>
+    </div>
+  </div>
+  <div class="col-splitter cat-split" data-split="detail" role="separator" aria-orientation="vertical" data-i18n-title="cat.resize.tip" title="Glisser pour redimensionner · double-clic pour rétablir"></div>
+  <aside id="cat-detail" class="cat-detail"></aside>
+</section>
+
+<!-- EtapX Model module (warehouse_module.js): project data views, shown instead of the toolbar + editor -->
+<section id="warehouse-view" hidden>
+  <nav class="cat-side wh-side" aria-label="EtapX Model">
+    <div class="cat-project">
+      <label><span data-i18n="wh.project">Projet</span>
+        <select id="wh-project"></select>
+      </label>
+    </div>
+    <ul id="wh-views" class="cat-categories wh-views"></ul>
+    <input type="text" id="wh-search" class="palette-search" data-i18n-placeholder="cat.search.tree" placeholder="Filtrer (repère, fonction)…">
+  </nav>
+  <div class="cat-main wh-main">
+    <div id="wh-tree" class="cat-pane active">
+      <header class="cat-head">
+        <h2 data-i18n="cat.tree.title">Arbre fonctionnel (IEC 81346)</h2>
+        <p class="cat-sub" data-i18n="cat.tree.sub">Installation (=) → Localisation (+) → appareils. Cliquez un appareil pour l'ouvrir dans l'éditeur schématique.</p>
+      </header>
+      <div id="wh-tree-body" class="cat-tree-body"></div>
+    </div>
+  </div>
+</section>
+
+<div id="modal-backdrop" hidden>
+  <div id="modal-add-device" class="modal" hidden>
+    <h3 data-i18n="modal.add.title">Ajouter un symbole</h3>
+    <div id="add-preview" class="add-preview" hidden></div>
+    <label id="add-type-custom-wrap"><span data-i18n="modal.add.uri">URI du type (bibliothèque de symboles)</span>
+      <input type="text" id="add-type-custom" data-i18n-placeholder="modal.add.uri.ph" placeholder="ex : 10_electric/91_en_60617/.../xxx.elmt">
+    </label>
+    <label><span data-i18n="modal.add.label">Désignation (référence)</span>
+      <input type="text" id="add-label" data-i18n-placeholder="modal.add.label.ph" placeholder="ex : K101">
+    </label>
+    <label id="add-terminals-wrap"><span data-i18n="modal.add.nterm">Nombre de bornes</span>
+      <input type="number" id="add-terminals" value="2" min="1" max="12">
+    </label>
+    <div class="modal-actions">
+      <button id="add-cancel" data-i18n="modal.cancel">Annuler</button>
+      <button id="add-confirm" class="primary" data-i18n="modal.add.confirm">Ajouter</button>
+    </div>
+  </div>
+</div>
+
+<script src="/app.js"></script>
+<script src="/dock.js"></script>
+<script src="/autoconnect.js"></script>
+<script src="/assistant.js"></script>
+<script src="/assistant_settings.js"></script>
+<script src="/docs.js"></script>
+<script src="/titlebar.js"></script>
+<script src="/catalog_module.js"></script>
+<script src="/equipment_module.js"></script>
+<script src="/operations_module.js"></script>
+<script src="/warehouse_module.js"></script>
+<script src="/insight_module.js"></script>
+<script src="/lifecycle.js"></script>
+<script src="/share.js"></script>  <!-- organisations: share a project with other organisations -->
+<script src="/manage_module.js"></script>
+<script src="/manufacturing_module.js"></script>
+<script src="/trace_module.js"></script>
+<script src="/admin_module.js"></script>
+<script src="/annotations.js"></script>
+<script src="/xselect.js"></script>
+</body>
+</html>

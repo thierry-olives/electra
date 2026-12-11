@@ -1,0 +1,84 @@
+diff --git a/electra_backend/scene_identify.py b/electra_backend/scene_identify.py
+index e3d4d9f..638ef82 100644
+--- a/electra_backend/scene_identify.py
++++ b/electra_backend/scene_identify.py
+@@ -330,13 +330,15 @@ def location_label(name: str, lang: str = "fr") -> dict:
+         if hit:
+             break
+     tokens = orig.split()
+-    acronym = len(tokens) == 1 and bool(_ACRONYM_RE.match(tokens[0]))
++    # an acronym (+ identifiers) is the code in every language: "TGBT A" -> +TGBT-A, label "Main LV switchboard A"
++    acronym = bool(tokens) and bool(_ACRONYM_RE.match(tokens[0])) and all(
++        any(ch.isdigit() for ch in tk) or (len(tk) <= 3 and tk.isupper()) or len(_ascii(tk)) == 1 for tk in tokens[1:])
+     if not hit:
+-        return {"label": orig, "code_base": tokens[0] if acronym else _slug(orig), "translated": False}
++        return {"label": orig, "code_base": _slug(orig) if acronym else _slug(orig), "translated": False}
+     words, names, kw = hit
+     native = any(re.search(r"\b" + re.escape(k) + r"\b", text) for k in words.get(lang, []))
+     if native or names[lang] == orig:
+-        return {"label": orig, "code_base": tokens[0] if acronym else _slug(orig), "translated": False}
++        return {"label": orig, "code_base": _slug(orig) if acronym else _slug(orig), "translated": False}
+     kw_words = set(kw.split())
+     ids, lost = [], []
+     for tk in tokens:
+@@ -352,7 +354,7 @@ def location_label(name: str, lang: str = "fr") -> dict:
+         label += f" ({orig})"
+     base_lang = lang if lang in ("fr", "en", "de", "es", "it") else "en"
+     # a translated name is longer than a native one ("Critical distribution board A"): not cut at 24
+-    code_base = tokens[0] if acronym else _slug(" ".join([names[base_lang]] + ids), 40)
++    code_base = _slug(orig) if acronym else _slug(" ".join([names[base_lang]] + ids), 40)
+     return {"label": label[:200], "code_base": code_base, "translated": True}
+ 
+ 
+diff --git a/electra_backend/twin_generation.py b/electra_backend/twin_generation.py
+index 5e9a061..d352d0a 100644
+--- a/electra_backend/twin_generation.py
++++ b/electra_backend/twin_generation.py
+@@ -68,7 +68,12 @@ def plan(store, project_id: str, location: Optional[str] = None, codes=None, ove
+     wanted = {c.strip() if c.strip().startswith("=") else "=" + c.strip() for c in (codes or []) if c.strip()}
+     data = W.list_locations(store, project_id)
+     if loc and loc not in {l["code"] for l in data["locations"]}:
+-        raise ApiError(E.NOT_FOUND, f"no location {loc} in this project")
++        # also by its name ("Main LV switchboard A") or its code without the case ("+tgbt-a")
++        key = loc.lstrip("+").strip().lower()
++        hit = [l["code"] for l in data["locations"] if key in (l["code"].lstrip("+").lower(), (l["label"] or "").lower())]
++        if len(hit) != 1:
++            raise ApiError(E.NOT_FOUND, f"no location {loc} in this project")
++        loc = hit[0]
+     unknown = wanted - {p["code"] for p in data["plants"]}
+     if unknown:
+         raise ApiError(E.NOT_FOUND, f"no function {', '.join(sorted(unknown))} in this project")
+diff --git a/tests/test_twin_generation.py b/tests/test_twin_generation.py
+index 5361ffe..25efaec 100644
+--- a/tests/test_twin_generation.py
++++ b/tests/test_twin_generation.py
+@@ -237,3 +237,11 @@ def test_http_plan_and_generate():
+     finally:
+         httpd.shutdown()
+         store.close()
++
++
++
++def test_a_location_can_be_named_by_its_label(twin):
++    store, pipeline, pid = twin
++    label = next(l["label"] for l in W.list_locations(store, pid)["locations"] if l["code"] == "+TGBT-A")
++    assert TG.plan(store, pid, label)["location"] == "+TGBT-A"
++    assert TG.plan(store, pid, "tgbt-a")["location"] == "+TGBT-A"
+diff --git a/tests/test_warehouse.py b/tests/test_warehouse.py
+index eb30a61..ef52ebd 100644
+--- a/tests/test_warehouse.py
++++ b/tests/test_warehouse.py
+@@ -539,3 +539,13 @@ def test_data_centre_places_are_named_in_the_language_of_the_person():
+     assert L("TD critique A", "en") == {"label": "Critical distribution board A",
+                                        "code_base": "CRITICAL-DISTRIBUTION-BOARD-A", "translated": True}  # not cut at 24
+     assert L("TD critique A", "fr")["label"] == "TD critique A" and L("Data hall", "fr")["label"] == "Salle informatique"
++
++
++def test_an_acronym_stays_the_location_code_in_every_language():
++    from electra_backend.scene_identify import location_label as L
++
++    en = L("TGBT A", "en")
++    assert en["label"] == "Main LV switchboard A" and en["code_base"] == "TGBT-A"  # same code in every language
++    assert L("TGBT A", "fr") == {"label": "TGBT A", "code_base": "TGBT-A", "translated": False}
++    assert L("TGBT A", "de")["code_base"] == "TGBT-A"
++    assert L("TD critique A", "en")["code_base"] == "CRITICAL-DISTRIBUTION-BOARD-A"  # words, not an acronym

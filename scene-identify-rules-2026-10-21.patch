@@ -1,0 +1,51 @@
+diff -ru a/electra_backend/scene_identify.py b/electra_backend/scene_identify.py
+--- a/electra_backend/scene_identify.py	2026-10-21 14:26:09.342832594 +0200
++++ b/electra_backend/scene_identify.py	2026-10-21 14:26:09.371261053 +0200
+@@ -92,6 +92,20 @@
+     ("UPS", r"\b(onduleur(?! pv| photovolt)|ups|asi|alimentation sans interruption)\b", {"ref.ups": .95, "ref.dc_ups_24v": .4}),
+     ("GEN", r"\b(groupe electrogene|groupe de secours|generator|genset)\b", {"ref.generator_ats": .95}),
+     ("ATS", r"\b(inverseur de sources?|ats|transfer switch)\b", {"ref.generator_ats": .9}),
++    # MV delivery: no MV reference function in the catalogue -> project-specific, the LV incomer as candidate
++    ("HTA", r"\b(arrivee (reseau )?hta|livraison hta|poste de livraison|raccordement hta|mv incomer|mv supply|"
++            r"utility mv supply)\b",
++     {"ref.main_incomer": .8, "ref.lv_transformer": .5, "ref.energy_metering": .45}),
++    ("INC", r"\b(disjoncteur general|arrivee generale|main incomer|main breaker|incomer)\b",
++     {"ref.main_incomer": .92, "ref.main_switch": .5}),
++    ("RCD", r"\b(disjoncteurs? differentiels?|interrupteurs? differentiels?|ddr|rcd|rcbo|rccb)\b",
++     {"ref.rcd_protection": .92, "ref.feeder_breaker": .5}),
++    ("FDR", r"\b(disjoncteur|disjoncteurs|circuit breakers?|breakers?|mcb|mccb|acb)\b",
++     {"ref.feeder_breaker": .9, "ref.subboard_feeder": .4, "ref.main_incomer": .35}),
++    # access control: no reference function in the catalogue -> project-specific, weak candidates only
++    ("ACS", r"\b(controle d acces|controle acces|access control|lecteurs? de badges?|badgeuse|gache electrique|"
++            r"ventouse electromagnetique)\b",
++     {"ref.safety_door": .45, "ref.plc_inputs": .4, "ref.psu_24vdc": .35}),
+     ("TC", r"\b(transformateur de commande|control transformer)\b", {"ref.control_transformer": .93}),
+     ("TR", r"\b(transformateur(?! de commande)|transfo|transformer|poste de transformation)\b",
+      {"ref.lv_transformer": .92, "ref.control_transformer": .35}),
+diff -ru a/tests/test_warehouse.py b/tests/test_warehouse.py
+--- a/tests/test_warehouse.py	2026-10-21 14:26:09.344572104 +0200
++++ b/tests/test_warehouse.py	2026-10-21 14:26:09.371507802 +0200
+@@ -348,6 +348,23 @@
+     assert "ref.battery_storage" not in classify("Batterie de condensateurs")["candidates"]
+     assert classify("Sol")["kind"] is None and classify("Tuyauterie")["kind"] is None
+ 
++    def best(name):
++        return max(classify(name)["candidates"].items(), key=lambda kv: kv[1][0])
++
++    # breakers: a feeder function; a residual-current breaker / the main breaker are more specific
++    q = classify("Disjoncteur Q11")
++    assert q["kind"] == "plant" and q["mnemonic"] == "FDR" and best("Disjoncteur Q11") == ("ref.feeder_breaker", (0.9, "disjoncteur"))
++    assert best("Disjoncteur différentiel 30 mA")[0] == "ref.rcd_protection"
++    assert best("Disjoncteur général")[0] == "ref.main_incomer" and classify("Disjoncteur général")["mnemonic"] == "INC"
++    assert classify("TGBT")["kind"] == "location"  # the switchboard stays a location
++    # MV delivery and access control: no reference function with certainty -> project-specific
++    hta = classify("Arrivée réseau HTA")
++    assert hta["kind"] == "plant" and hta["mnemonic"] == "HTA" and best("Arrivée réseau HTA")[0] == "ref.main_incomer"
++    assert best("Arrivée réseau HTA")[1][0] < 0.85
++    assert classify("Local HTA")["kind"] == "location" and classify("Cellule HTA RMU")["kind"] == "location"
++    acs = classify("Contrôle d'accès")
++    assert acs["kind"] == "plant" and acs["mnemonic"] == "ACS" and best("Contrôle d'accès")[1][0] < 0.85
++
+ 
+ def test_identify_from_the_scene_is_a_proposal(rig):
+     from electra_backend import scene_identify as SI

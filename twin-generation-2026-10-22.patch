@@ -1,0 +1,817 @@
+diff --git a/electra_backend/api.py b/electra_backend/api.py
+index 73a5c75..d4ceda0 100644
+--- a/electra_backend/api.py
++++ b/electra_backend/api.py
+@@ -77,6 +77,11 @@ Routes:
+                                                renaming / reassigning a code in use goes through the pipeline tool
+                                                rename_function_location; without confirm -> 400 APPROVAL_REQUIRED
+ 
++    POST   /warehouse/projects/{id}/generate/plan {location? | codes?, overrides?} -> what would be drawn from the
++                                               functions' reference recipes (nothing written): {groups, skipped, counts}
++    POST   /warehouse/projects/{id}/generate      {location? | codes?, overrides?} -> pipeline tool generate_from_functions:
++                                               ONE command held for approval (commit with /commit), devices tied to = / +
++
+   EtapX Manufacturing -- what the workshop needs to build the cabinets (see manufacturing.py), read-only
+   on the schematic, grouped by location "+" (?location= filters one; empty = devices with no location):
+     GET    /manufacturing/projects/{id}/overview     -> {locations, bom, wiring, labels, orders (totals)}
+@@ -159,7 +164,8 @@ def zipfile_error():
+ _PARTS_RE = re.compile(r"^/parts(?:/(classes|import|labels|harvest|qet-collection|part_[0-9a-f]{12}))?$")
+ _MANAGE_RE = re.compile(r"^/manage/(?:projects(?:/([^/]+)(?:/(meta|items|files))?)?|items/(mi_[0-9a-f]{12})|files/(pf_[0-9a-f]{12})|dashboard)$")
+ _INSIGHT_RE = re.compile(r"^/insight/models/(m3d_[0-9a-f]{12})(/glb)?$")
+-_WAREHOUSE_RE = re.compile(r"^/warehouse/projects/([^/]+)/(?:locations(?:/(create|update|delete))?|(identify)(?:/(apply))?)$")
++_WAREHOUSE_RE = re.compile(r"^/warehouse/projects/([^/]+)/(?:locations(?:/(create|update|delete))?|(identify)(?:/(apply))?"
++                           r"|(generate)(?:/(plan))?)$")
+ _MANUFACTURING_RE = re.compile(r"^/manufacturing/(?:projects/([^/]+)/(overview|bom|wiring|labels|orders|settings|export)|orders/(mo_[0-9a-f]{12}))$")
+ _LIBRARY_PREVIEW_RE = re.compile(r"^/library/functions/([^/]+)/preview$")
+ _SESSION_RE = re.compile(r"^/assistant/sessions/([^/]+)$")
+@@ -429,6 +435,14 @@ def make_handler(pipeline: CommandPipeline, store: Store, assistant=None):
+                 elif tool_name == "get_change_history":
+                     result = pipeline.get_change_history(project_id, entity_id=params.get("entity_id"))
+                 else:
++                    if tool_name == "generate_from_functions" and not params.get("groups"):
++                        from . import twin_generation as TG
++                        from .errors import ApiError
++
++                        try:  # {location | codes} -> the groups to draw, read from the twin (fl_nodes)
++                            params = TG.resolve(store, project_id, params)
++                        except ApiError as exc:
++                            return self._send_json(400, {"ok": False, "errors": [exc.to_dict()]})
+                     result = pipeline.execute(
+                         project_id,
+                         tool_name,
+@@ -580,6 +594,21 @@ def make_handler(pipeline: CommandPipeline, store: Store, assistant=None):
+             m = _WAREHOUSE_RE.match(path)
+             pid, action = m.group(1), m.group(2)
+             try:
++                if m.group(5):  # schematics drawn from the twin's functions (twin_generation.py)
++                    from . import twin_generation as TG
++
++                    if method != "POST":
++                        return self._send_json(405, {"ok": False, "errors": [{"code": "METHOD_NOT_ALLOWED", "message": "POST"}]})
++                    body = self._read_json_body()
++                    if m.group(6):
++                        return self._send_json(200, {"ok": True, **TG.plan(store, pid, body.get("location"), body.get("codes"),
++                                                                           body.get("overrides"))})
++                    params = TG.resolve(store, pid, body)
++                    r = pipeline.execute(pid, "generate_from_functions", params,
++                                         actor={"kind": "user", "session_id": None, "on_behalf_of_user": body.get("user"),
++                                                "module": "warehouse"},
++                                         intent_text=body.get("intent") or "Générer les schémas depuis le jumeau numérique")
++                    return self._send_json(200 if r.get("ok") else 400, r)
+                 if m.group(3):  # functions / locations identified from the 3D scene (scene_identify.py)
+                     from . import scene_identify as SI
+ 
+diff --git a/electra_backend/assistant/agent.py b/electra_backend/assistant/agent.py
+index cd56e2a..e107839 100644
+--- a/electra_backend/assistant/agent.py
++++ b/electra_backend/assistant/agent.py
+@@ -199,6 +199,10 @@ def tool_definitions() -> list:
+                                  "items": {"type": "object", "properties": {
+                                      "recipe": {"type": "string", "enum": list(recipes.RECIPES)},
+                                      "params": {"type": "object"}}, "required": ["recipe"]}}
++        if name == "generate_from_functions":
++            props["codes"]["items"] = {"type": "string"}
++            props["groups"] = {"type": "array", "description": "Internal: resolved from location / codes; do not fill it",
++                               "items": {"type": "object"}}
+         schema = {"type": "object", "properties": props}
+         if required:
+             schema["required"] = required
+@@ -290,6 +294,10 @@ class ToolExecutor:
+         if name not in catalog.TOOLS:
+             return _err("VALIDATION_ERROR", f"unknown tool: {name}")
+ 
++        if name == "generate_from_functions" and not params.get("groups"):
++            from .. import twin_generation as TG
++
++            params = {**TG.resolve(self.store, pid, params)}  # {location | codes} -> the groups to draw
+         is_mutation = catalog.TOOLS[name].kind == "mutation"
+         if is_mutation:
+             from .. import manage as G
+@@ -975,7 +983,9 @@ class Assistant:
+                      "toujours une localisation. Utilise get_locations, puis propose_location_changes pour créer, "
+                      "modifier ou supprimer (rien n'est appliqué sans son accord). Pour identifier les fonctions et "
+                      "localisations à partir de la scène 3D : identify_scene_functions, puis propose_location_changes "
+-                     "avec {op: 'identify', keys}. La scène 3D est celle associée au "
++                     "avec {op: 'identify', keys}. Pour dessiner les schémas des fonctions identifiées (« génère les schémas de "
++                     "+TGBT-A ») : generate_from_functions {location} ou {codes} — une seule proposition, validée par la "
++                     "personne ; les fonctions sans fonction de référence ou sans schéma sont signalées. La scène 3D est celle associée au "
+                      "projet : ne demande pas de fichier GLB. Ne mentionne jamais le nom d'un autre logiciel.")
+         if module == "manufacturing":
+             where = (" La personne est dans EtapX Manufacturing, qui prépare la fabrication des armoires de ce projet : "
+diff --git a/electra_backend/assistant/offline.py b/electra_backend/assistant/offline.py
+index 91de3f9..e8902e3 100644
+--- a/electra_backend/assistant/offline.py
++++ b/electra_backend/assistant/offline.py
+@@ -355,6 +355,12 @@ class OfflinePlanner:
+         """EtapX Data Warehouse (no LLM): list, create, rename, delete functions (=) and locations (+).
+         "fonction" / "système" only count with an "=" code (a catalog function is something else)."""
+         E = self.en
++        if re.search(r"\b(gener\w*|dessin\w*|tracer?|produi\w*|cree[rz]?|draw\w*|generat\w*|create)\b", t) \
++                and re.search(r"\b(schemas?|schematics?|cablage|wiring)\b", t) \
++                and not re.search(r"\b(distribution|unifilaire|single.line|synopti\w*)\b", t):  # their own generators
++            gen = self._generate_from_twin(raw, t, execute)
++            if gen is not None:
++                return gen
+         if re.search(r"\b(identifi\w*|detect\w*|reconnai\w*|trouve\w*|identify\w*|find)\b", t) \
+                 and re.search(r"\b(3d|scene|glb|maquette)\b", t):
+             return self._identify_scene(execute)
+@@ -422,6 +428,39 @@ class OfflinePlanner:
+             action["reassign_to"] = {"code": tgt["code"]}
+         return self._propose_locations(execute, [action])
+ 
++    def _generate_from_twin(self, raw, t, execute):
++        """« Génère les schémas de +TGBT-A » / « ... des fonctions =FDR11 =FDR12 » / « ... de toutes les
++        fonctions » -> generate_from_functions (one proposal, applied only by the person)."""
++        E = self.en
++        locs = re.findall(r"(?<![\w=+])\+[A-Za-z0-9][\w.\-]*", raw)
++        codes = re.findall(r"(?<![\w=+])=[A-Za-z0-9][\w.\-]*", raw)
++        if not locs and not codes and not re.search(r"\b(toutes?|tous|all|every|jumeau|twin)\b", t):
++            return None
++        params = {"location": locs[0]} if locs else {}
++        if codes:
++            params["codes"] = codes
++        # "départs 250 A, section 95 mm²": ratings / sections for the power recipes that take them
++        ov = {}
++        m = re.search(r"(\d{1,4})\s*a\b", t)
++        if m:
++            ov["rating"] = int(m.group(1))
++        m = re.search(r"(\d{1,3}(?:[.,]5)?)\s*mm", t)
++        if m:
++            ov["section"] = m.group(1).replace(",", ".")
++        if ov:
++            params["overrides"] = {rid: dict(ov) for rid in ("feeder_breaker", "ups", "generator_ats")}
++        r = execute("generate_from_functions", params)
++        if not r.get("ok"):
++            return self._fail(r)
++        d = r.get("data") or {}
++        lines = [d.get("summary_en" if E else "summary") or ""]
++        for f in d.get("functions", []):
++            lines.append(f"• {f['code']}" + (f" ({f['location']})" if f.get("location") else "") + " : "
++                         + (", ".join(f["devices"]) or "-"))
++        lines.append("Review the proposal and click Apply (nothing is changed before)." if E else
++                     "Vérifiez la proposition puis cliquez sur Appliquer (rien n'est modifié avant).")
++        return "\n".join(l for l in lines if l)
++
+     def _find_location(self, d, kind, code):
+         rows = d["functions"] if kind == "plant" else d["locations"]
+         hits = [x for x in rows if x["code"] == code]
+diff --git a/electra_backend/catalog.py b/electra_backend/catalog.py
+index 2022991..c64c2f3 100644
+--- a/electra_backend/catalog.py
++++ b/electra_backend/catalog.py
+@@ -104,6 +104,16 @@ TOOLS = {
+                              "symbols, next free designations, master/slave cross-references, wiring with conductor "
+                              "properties -- in ONE revision. Either recipe (+ params, optional diagram_id of an empty "
+                              "folio) or circuits: [{recipe, params}, ...]. Always needs approval; previewable."),
++    "generate_from_functions": Tool("mutation", {"location": (S, False), "codes": (L, False), "overrides": (D, False),
++                                                 "groups": (L, False)}, True,
++                                    "EtapX Data Warehouse -> schematic: draw the schematics of the project's functions "
++                                    "('=') that are not drawn yet, from their reference function's recipe -- every function of "
++                                    "a location (location: '+TGBT-A'), a list (codes: ['=FDR11', ...]) or all of them. Identical "
++                                    "feeders of a location are drawn together (4 per folio); every drawn device carries its "
++                                    "function and location; the main device takes the designation read on the 3D object "
++                                    "when free. overrides: {recipe_id: {param: value}} (e.g. {'feeder_breaker': {'rating': 250, "
++                                    "'section': '95'}}). Functions without a reference function or whose reference has no "
++                                    "schematic are skipped. ONE revision, always needs approval."),
+     "insert_fragment": Tool("mutation", {"fragment": (D, True), "title": (S, False), "function_id": (S, False),
+                                          "function_name": (S, False)}, True,
+                             "EtapX Catalog: insert a schematic saved in the function library (an electra-fragment/1 "
+diff --git a/electra_backend/docs/en/04c-data-warehouse.md b/electra_backend/docs/en/04c-data-warehouse.md
+index 8c5e647..b71aaed 100644
+--- a/electra_backend/docs/en/04c-data-warehouse.md
++++ b/electra_backend/docs/en/04c-data-warehouse.md
+@@ -98,6 +98,26 @@ The **Reference functions** and **Project-specific** categories filter the cards
+ 
+ The assistant does it too: "Identify the functions and locations of the 3D scene". It lists what it found and prepares a proposal, applied only when you click **Apply**.
+ 
++## Generate the schematics from the twin
++
++Once the functions are identified, their schematics can be drawn automatically. Every function linked to a **reference function** that has a schematic in EtapX Catalog (circuit-breaker feeder, UPS, transfer switch, HVAC unit feeder, lighting…) is drawn with that schematic.
++
++Ask the assistant:
++
++- "Generate the schematics of +TGBT-A": every function of that location;
++- "Generate the schematics of =UPS1 =ATS1": these functions only;
++- "Generate the schematics of every function of the twin".
++
++What you get:
++
++- **One proposal**, with a preview of the folios. Nothing is created before you click **Apply**; it is one revision, undone in one step.
++- **Identical feeders** of one location are drawn together, 4 per folio.
++- Every drawn device carries **its function (=) and its location (+)**; the folios' title block carries the location. The function is no longer "planned": it has its devices.
++- The main device takes the **designation read on the 3D object** when it is free ("Disjoncteur Q11" → Q11).
++- A generator set =GENn and its transfer switch =ATSn give **one** transfer-switch schematic.
++
++Not drawn, with the reason: functions already drawn, **project-specific** functions (pick a reference function first) and those whose reference function has no schematic yet. Ratings, cross-sections and powers are default or indicative values, **to be checked**; you can give them in the request ("250 A feeders, 95 mm² cross-section").
++
+ ## Functional tree
+ 
+ The **Tree** tab shows the project according to IEC 81346: **Function (=)** → **Location (+)** → devices. It is read-only.
+diff --git a/electra_backend/docs/fr/04c-entrepot-donnees.md b/electra_backend/docs/fr/04c-entrepot-donnees.md
+index 2f63888..d54eb10 100644
+--- a/electra_backend/docs/fr/04c-entrepot-donnees.md
++++ b/electra_backend/docs/fr/04c-entrepot-donnees.md
+@@ -98,6 +98,26 @@ Les catégories **Fonctions de référence** et **Spécifiques au projet** filtr
+ 
+ L'assistant le fait aussi : « Identifie les fonctions et localisations de la scène 3D ». Il liste ce qu'il a trouvé et prépare une proposition, appliquée seulement quand vous cliquez sur **Appliquer**.
+ 
++## Générer les schémas depuis le jumeau
++
++Une fois les fonctions identifiées, leurs schémas peuvent être dessinés automatiquement. Chaque fonction rattachée à une **fonction de référence** qui a un schéma dans EtapX Catalog (départ protégé par disjoncteur, onduleur, inverseur de sources, alimentation CVC, éclairage…) est dessinée avec ce schéma.
++
++Demandez-le à l'assistant :
++
++- « Génère les schémas de +TGBT-A » : toutes les fonctions de cette localisation ;
++- « Génère les schémas de =UPS1 =ATS1 » : ces fonctions seulement ;
++- « Génère les schémas de toutes les fonctions du jumeau ».
++
++Ce qui est produit :
++
++- **Une seule proposition**, avec l'aperçu des folios. Rien n'est créé avant que vous cliquiez sur **Appliquer** ; c'est une seule révision, annulable en une fois.
++- Les **départs identiques** d'une même localisation sont dessinés ensemble, 4 par folio.
++- Chaque appareil dessiné porte **sa fonction (=) et sa localisation (+)** ; le cartouche des folios porte la localisation. La fonction n'est plus « prévue » : elle a ses appareils.
++- L'appareil principal prend la **désignation lue sur l'objet 3D** quand elle est libre (« Disjoncteur Q11 » → Q11).
++- Un groupe électrogène =GENn et son inverseur =ATSn donnent **un seul** schéma d'inverseur.
++
++Ne sont pas dessinées, avec la raison : les fonctions déjà dessinées, les fonctions **spécifiques au projet** (choisissez d'abord une fonction de référence) et celles dont la fonction de référence n'a pas encore de schéma. Calibres, sections et puissances sont des valeurs par défaut ou indicatives, **à vérifier** ; vous pouvez les préciser dans la demande (« départs 250 A, section 95 mm² »).
++
+ ## Arbre fonctionnel
+ 
+ L'onglet **Arbre** présente le projet selon l'IEC 81346 : **Fonction (=)** → **Localisation (+)** → appareils. Il est en lecture seule.
+diff --git a/electra_backend/handlers.py b/electra_backend/handlers.py
+index f119fb3..96e00fa 100644
+--- a/electra_backend/handlers.py
++++ b/electra_backend/handlers.py
+@@ -1005,6 +1005,17 @@ def m_generate_circuit(p, a):
+             "changes": sum(x["changes"] for x in parts)}
+ 
+ 
++def m_generate_from_functions(p, a):
++    """EtapX Data Warehouse -> EtapX Design: the schematics of the twin's functions (groups
++    resolved by twin_generation.plan), each drawn device tied to its function "=" and location "+",
++    in ONE command / revision."""
++    from . import twin_generation as TG
++
++    if not a.get("groups"):
++        raise TypeError("groups is required here: callers resolve {location | codes} with twin_generation.resolve")
++    return TG.generate(p, a["groups"])
++
++
+ def m_merge_diagrams(p, a):
+     from qet_parser.merge import merge_diagrams
+ 
+@@ -1037,6 +1048,7 @@ QUERY_HANDLERS["list_library_symbols"] = q_list_library_symbols
+ 
+ MUTATION_HANDLERS = {
+     "generate_circuit": m_generate_circuit,
++    "generate_from_functions": m_generate_from_functions,
+     "embed_symbol": m_embed_symbol,
+     "merge_diagrams": m_merge_diagrams,
+     "create_device": m_create_device,
+diff --git a/electra_backend/twin_generation.py b/electra_backend/twin_generation.py
+new file mode 100644
+index 0000000..5e9a061
+--- /dev/null
++++ b/electra_backend/twin_generation.py
+@@ -0,0 +1,296 @@
++"""Schematics generated from the digital twin (EtapX Data Warehouse -> EtapX Design).
++
++The functions "=" of a project (identified from the 3D scene or declared by hand) each
++point to a reference function of EtapX Catalog, and a reference function may have a
++generator recipe (assistant/recipes*.py). This module turns "draw the schematics of the
++location +TGBT-A" into ONE pipeline command:
++
++1. ``plan`` (read-only, deterministic): the functions in scope (a location, a list of
++   codes, or every function) that have no device yet, grouped by recipe: identical
++   feeders of one location become ONE multi-feeder circuit (feeder_breaker count = n),
++   every other function its own circuit. Functions without a reference, or whose
++   reference has no schematic, are reported as skipped -- with the reason.
++2. ``generate`` (the pipeline mutation generate_from_functions): draws the circuits
++   with the real recipes and ties every drawn device to its function and location
++   (QET element informations "plant" / "location", folio title block "locmach"), so the
++   twin and the schematic stay one model. The main device takes the designation read on
++   the 3D object when there is one ("Disjoncteur Q11" -> Q11) and it is free.
++
++The pipeline holds it for approval (major tool), runs the DRC, keeps one revision:
++the person validates, and can undo it in one step. Values (ratings, sections, powers)
++are the recipes' defaults or the caller's ``overrides``: indicative, "à vérifier".
++"""
++
++from __future__ import annotations
++
++import re
++from typing import Optional
++
++from qet_parser.model import QetParseError
++
++from . import errors as E
++from . import function_catalog as FC
++from .errors import ApiError
++
++# recipes drawing N identical feeders in one circuit: functions of one location are grouped
++MULTI = {"feeder_breaker": "count"}
++MAX_GROUP = 16
++# the device whose designation is read on the 3D object ("Disjoncteur Q11" -> Q11), per recipe
++MAIN_ROLE = {"feeder_breaker": "cb_3p", "hvac_unit_feeder": "cb_3p", "main_incomer": "cb_3p"}
++
++
++def _recipes():
++    from .assistant import recipes
++
++    return recipes
++
++
++def _name(f: dict) -> str:
++    return f.get("label") or f["code"]
++
++
++def plan(store, project_id: str, location: Optional[str] = None, codes=None, overrides=None) -> dict:
++    """{groups: [{recipe, recipe_name, location, params, functions: [{code, label, object, designation}]}],
++    skipped: [{code, reason, reason_en}], location, counts}. Nothing is written."""
++    from . import warehouse as W
++
++    if location is not None and not isinstance(location, str):
++        raise ApiError(E.VALIDATION_ERROR, "location must be a location code such as +TGBT-A")
++    if codes is not None and (not isinstance(codes, list) or not all(isinstance(c, str) for c in codes)):
++        raise ApiError(E.VALIDATION_ERROR, "codes must be a list of function codes such as =FDR11")
++    overrides = overrides or {}
++    R = _recipes()
++    if not isinstance(overrides, dict) or not all(k in R.RECIPES and isinstance(v, dict) for k, v in overrides.items()):
++        raise ApiError(E.VALIDATION_ERROR, "overrides must be {recipe_id: {param: value}} with known recipes")
++    loc = (location or "").strip()
++    if loc and not loc.startswith("+"):
++        loc = "+" + loc
++    wanted = {c.strip() if c.strip().startswith("=") else "=" + c.strip() for c in (codes or []) if c.strip()}
++    data = W.list_locations(store, project_id)
++    if loc and loc not in {l["code"] for l in data["locations"]}:
++        raise ApiError(E.NOT_FOUND, f"no location {loc} in this project")
++    unknown = wanted - {p["code"] for p in data["plants"]}
++    if unknown:
++        raise ApiError(E.NOT_FOUND, f"no function {', '.join(sorted(unknown))} in this project")
++
++    skipped, chosen = [], []
++    for f in data["plants"]:
++        locs = [x["code"] for x in f.get("locations") or []]
++        if wanted and f["code"] not in wanted:
++            continue
++        if loc and loc not in locs:
++            continue
++        f_loc = loc or (locs[0] if len(locs) == 1 else (locs[0] if locs else ""))
++        if f["devices"]:
++            skipped.append({"code": f["code"], "reason": f"déjà dessinée ({f['devices']} appareil(s))",
++                            "reason_en": f"already drawn ({f['devices']} device(s))"})
++            continue
++        ref = FC.get(f.get("reference_id")) if f.get("reference_id") else None
++        if ref is None:
++            skipped.append({"code": f["code"], "reason": "aucune fonction de référence choisie (spécifique au projet)",
++                            "reason_en": "no reference function chosen (project-specific)"})
++            continue
++        if not ref.get("recipe"):
++            skipped.append({"code": f["code"], "reason": f"« {ref['name']} » n'a pas encore de schéma dans le catalogue",
++                            "reason_en": f"“{ref['name_en']}” has no schematic in the catalog yet"})
++            continue
++        obj = (f.get("object") or {}).get("name") or ""
++        # the 3D object's name says more than the reference's generic name ("Climatiseur CRAH CL11 (voie A)")
++        chosen.append({"code": f["code"], "label": obj or f.get("label") or ref["name"], "object": obj,
++                       "recipe": ref["recipe"], "location": f_loc})
++
++    chosen = _pair_generators(chosen, skipped)
++    groups, by_key = [], {}
++    for f in chosen:
++        rid = f["recipe"]
++        if rid in MULTI:
++            key = (rid, f["location"])
++            g = by_key.get(key)
++            if g is None or len(g["functions"]) >= MAX_GROUP:
++                g = by_key[key] = {"recipe": rid, "location": f["location"], "functions": []}
++                groups.append(g)
++        else:
++            g = {"recipe": rid, "location": f["location"], "functions": []}
++            groups.append(g)
++        g["functions"].append({"code": f["code"], "label": f["label"], "object": f["object"],
++                               "designation": _designation(f["object"], rid),
++                               **({"generator": f["generator"]} if f.get("generator") else {})})
++    for g in groups:
++        r = R.get(g["recipe"])
++        params = dict(overrides.get(g["recipe"]) or {})
++        if g["recipe"] in MULTI:
++            params[MULTI[g["recipe"]]] = len(g["functions"])
++            params.setdefault("function", "Départ")
++        elif "function" in r.params:
++            params.setdefault("function", f"{g['functions'][0]['code']} {_name(g['functions'][0])}"[:80])
++        if g["functions"][0].get("generator") and "generator" in r.params:
++            params.setdefault("generator", f"Groupe électrogène {g['functions'][0]['generator']}")
++        if "title" in r.params and g["location"]:
++            params.setdefault("title", f"{g['location']} – {r.params['title'].get('default') or r.name}")
++        r.normalize(params)  # validates the overrides now (QetParseError -> the caller)
++        g["params"] = params
++        g["recipe_name"], g["recipe_name_en"] = r.name, r.name_en or r.name
++    return {"location": loc or None, "groups": groups, "skipped": skipped,
++            "counts": {"functions": sum(len(g["functions"]) for g in groups), "circuits": len(groups),
++                       "skipped": len(skipped)}}
++
++
++def _pair_generators(chosen: list, skipped: list) -> list:
++    """A generator set =GENn and its transfer switch =ATSn share the reference function « Groupe
++    électrogène et inverseur de sources »: ONE transfer-switch schematic is drawn, on =ATSn, naming
++    =GENn as the standby source -- not two."""
++    num = lambda c: (re.search(r"(\d+)$", c) or [None, None])[1]  # noqa: E731
++    ats = {num(f["code"]): f for f in chosen if f["recipe"] == "generator_ats" and f["code"].upper().startswith("=ATS")}
++    out = []
++    for f in chosen:
++        if f["recipe"] == "generator_ats" and f["code"].upper().startswith("=GEN") and num(f["code"]) in ats:
++            ats[num(f["code"])]["generator"] = f["code"]
++            other = ats[num(f["code"])]["code"]
++            skipped.append({"code": f["code"], "reason": f"dessinée avec {other} (source secours de l'inverseur)",
++                            "reason_en": f"drawn with {other} (standby source of the transfer switch)"})
++            continue
++        out.append(f)
++    return out
++
++
++def _designation(object_name: str, recipe_id: str) -> str:
++    """The designation written on the 3D object for the recipe's main device (Q11 in 'Disjoncteur Q11')."""
++    role = MAIN_ROLE.get(recipe_id)
++    if not role or not object_name:
++        return ""
++    from .assistant import library
++
++    prefix = library.get(role).prefix
++    m = re.search(rf"\b({re.escape(prefix)}\d{{1,4}})\b", object_name)
++    return m.group(1) if m else ""
++
++
++# ------------------------------------------------------------ pipeline mutation
++
++
++def _check_groups(groups) -> list:
++    R = _recipes()
++    if not isinstance(groups, list) or not groups:
++        raise TypeError("groups must be a non-empty list (see plan_generation / generate_from_functions with a location)")
++    for g in groups:
++        if not isinstance(g, dict) or g.get("recipe") not in R.RECIPES:
++            raise TypeError("each group needs a known recipe")
++        fs = g.get("functions")
++        if not isinstance(fs, list) or not fs or not all(isinstance(f, dict) and isinstance(f.get("code"), str)
++                                                       and f["code"].startswith("=") for f in fs):
++            raise TypeError("each group needs functions: [{code: '=...'}]")
++        if not isinstance(g.get("params") or {}, dict) or not isinstance(g.get("location") or "", str):
++            raise TypeError("group params must be an object and location a string")
++        n = (g.get("params") or {}).get(MULTI.get(g["recipe"], ""), None)
++        if g["recipe"] in MULTI and n != len(fs):
++            raise TypeError(f"{g['recipe']}: {MULTI[g['recipe']]} must equal the number of functions ({len(fs)})")
++        if g["recipe"] not in MULTI and len(fs) != 1:
++            raise TypeError(f"{g['recipe']}: one function per circuit")
++    return groups
++
++
++def generate(project, groups) -> dict:
++    """Mutation handler body (handlers.m_generate_from_functions): every group drawn, its devices
++    tied to their function / location, in the caller's single command."""
++    from .assistant import generator
++
++    R = _recipes()
++    groups = _check_groups(groups)
++    used = generator.used_labels(project)
++    wanted = [f.get("designation") for g in groups for f in g["functions"] if f.get("designation")]
++    reserved = {d for d in wanted if d not in used and wanted.count(d) == 1}
++    parts, ties = [], []
++    for g in groups:
++        spec = R.build(g["recipe"], dict(g.get("params") or {}), used | reserved)
++        loc, fs = g.get("location") or "", g["functions"]
++        _tie(spec, g["recipe"], fs, loc, reserved)
++        fields = {"locmach": loc} if loc else {}
++        if len(fs) == 1:
++            fields["plant"] = fs[0]["code"]
++        part = generator.apply_spec(project, spec, folio_fields=fields or None)
++        used |= set(part["data"]["labels"])
++        parts.append(part)
++        ids = {d["id"] for d in part["data"]["devices"]}
++        drawn = {dev.id: dev for _, dev in project._all_devices() if dev.id in ids}
++        rows = {d["id"]: d for d in part["data"]["devices"]}
++        for f in fs:
++            mine = [i for i, dev in drawn.items() if dev.informations.get("plant") == f["code"]]
++            ties.append({"code": f["code"], "location": loc, "recipe": g["recipe"],
++                         "devices": sorted({rows[i]["label"] for i in mine if rows[i]["label"]}, key=generator._natural),
++                         "device_count": len(mine), "folios": [x["title"] for x in part["data"]["folios"]]})
++    data = {
++        "functions": ties,
++        "folios": [f for x in parts for f in x["data"]["folios"]],
++        "devices": [d for x in parts for d in x["data"]["devices"]],
++        "conductor_count": sum(x["data"]["conductor_count"] for x in parts),
++        "labels": [l for x in parts for l in x["data"]["labels"]],
++        "notes": [n for x in parts for n in x["data"]["notes"]],
++        "notes_en": [n for x in parts for n in x["data"].get("notes_en", x["data"]["notes"])],
++        "summary": (f"Schémas générés depuis le jumeau : {len(ties)} fonction(s), {len(parts)} circuit(s), "
++                    f"{sum(len(x['data']['folios']) for x in parts)} folio(s) — " + " + ".join(x["data"]["summary"] for x in parts)),
++        "summary_en": (f"Schematics generated from the twin: {len(ties)} function(s), {len(parts)} circuit(s), "
++                       f"{sum(len(x['data']['folios']) for x in parts)} folio(s) — "
++                       + " + ".join(x["data"].get("summary_en", x["data"]["summary"]) for x in parts)),
++    }
++    return {"data": data, "diff": [op for x in parts for op in x["diff"]],
++            "scope": {"entity_ids": [i for x in parts for i in x["scope"]["entity_ids"]]},
++            "changes": sum(x["changes"] for x in parts)}
++
++
++def _tie(spec, recipe_id: str, functions: list, location: str, reserved: set) -> None:
++    """Before drawing: each device spec gets its function "=" and location "+" (QET element
++    informations plant / location), the main device the designation read on the 3D object,
++    and the folio titles the location."""
++    role = MAIN_ROLE.get(recipe_id)
++    multi = recipe_id in MULTI
++    for ds in spec.devices:
++        if multi:
++            m = re.match(r"F(\d+)_", ds.key)  # feeder_breaker keys: F{i}_Q, F{i}_X1... (recipes_power.py)
++            f = functions[int(m.group(1)) - 1] if m and int(m.group(1)) <= len(functions) else None
++        else:
++            f = functions[0]
++        if location:
++            ds.informations["location"] = location
++        if f is None:  # the shared supply of a multi-feeder folio: the location only
++            continue
++        ds.informations["plant"] = f["code"]
++        if role and ds.role == role and ds.label and f.get("designation") in reserved:
++            ds.label = f["designation"]
++            ds.informations["function"] = f"{f['code']} {_name(f)}"[:120]
++            reserved.discard(f["designation"])
++    if multi:
++        for fol in spec.folios:
++            labels = [ds.label for ds in spec.devices if ds.folio == fol.key and ds.role == role and ds.label]
++            span = f"{labels[0]}–{labels[-1]}" if len(labels) > 1 else (labels[0] if labels else "")
++            fol.title = f"{location + ' – ' if location else ''}Départs {span}".strip()
++    elif location:
++        for fol in spec.folios:
++            if not fol.title.startswith(location):
++                fol.title = f"{location} – {fol.title}"
++
++
++def compact_plan(p: dict, en: bool = False) -> list:
++    """Human-readable lines of a plan (assistant replies, proposal notes)."""
++    lines = []
++    for g in p["groups"]:
++        codes = ", ".join(f["code"] for f in g["functions"])
++        name = g["recipe_name_en"] if en else g["recipe_name"]
++        lines.append(f"{name} ({g['location'] or '-'}) : {codes}" if not en else f"{name} ({g['location'] or '-'}): {codes}")
++    for s in p["skipped"]:
++        lines.append(f"{s['code']} — " + (f"skipped: {s['reason_en']}" if en else f"non dessinée : {s['reason']}"))
++    return lines
++
++
++def resolve(store, project_id: str, params: dict) -> dict:
++    """Tool params {location?, codes?, overrides?} -> {groups} for the pipeline (or an ApiError
++    explaining why nothing can be drawn)."""
++    if params.get("groups"):
++        return {"groups": params["groups"]}
++    try:
++        p = plan(store, project_id, params.get("location"), params.get("codes"), params.get("overrides"))
++    except QetParseError as exc:
++        raise ApiError(E.VALIDATION_ERROR, str(exc)) from None
++    if not p["groups"]:
++        why = "; ".join(f"{s['code']}: {s['reason']}" for s in p["skipped"][:12]) or "aucune fonction dans ce périmètre"
++        raise ApiError(E.VALIDATION_ERROR, f"rien à dessiner — {why}")
++    return {"groups": p["groups"]}
+diff --git a/tests/test_twin_generation.py b/tests/test_twin_generation.py
+new file mode 100644
+index 0000000..5361ffe
+--- /dev/null
++++ b/tests/test_twin_generation.py
+@@ -0,0 +1,239 @@
++"""Schematics generated from the digital twin (twin_generation.py): functions identified from
++the 3D scene -> their reference function's recipe -> ONE pipeline command held for approval,
++every drawn device tied to its function "=" and location "+"."""
++
++import json
++import os
++import struct
++
++import pytest
++
++from electra_backend import scene_identify as SI
++from electra_backend import twin_generation as TG
++from electra_backend import warehouse as W
++from electra_backend.errors import ApiError
++from electra_backend.importer import import_qet_file
++from electra_backend.insight3d import analyse_glb
++from electra_backend.pipeline import CommandPipeline
++from electra_backend.store import Store
++from qet_parser.native import new_project
++
++MOTOR = os.path.join(os.path.dirname(__file__), "fixtures", "simple_motor_circuit.qet")
++
++# a small data-centre layout: (name, children); every object is a unit box placed side by side
++TWIN = ("Bâtiment test", [
++    ("Salle électrique", [
++        ("TGBT A", [("Disjoncteur Q11", []), ("Disjoncteur Q12", []), ("Disjoncteur Q13", [])]),
++        ("Onduleur UPS1 (voie A)", [("Batteries UPS1", [])]),
++        ("Transformateur T1 (voie A)", []),
++        ("Inverseur de sources ATS1 (voie A)", []),
++    ]),
++    ("Zone GE extérieure", [("Groupe électrogène G1 (voie A)", [])]),
++    ("Local sûreté et services", [("Contrôle d'accès", [])]),
++])
++
++
++def _twin_glb() -> bytes:
++    pos = [(-.5, -.5, -.5), (.5, -.5, -.5), (.5, .5, -.5), (-.5, .5, -.5),
++           (-.5, -.5, .5), (.5, -.5, .5), (.5, .5, .5), (-.5, .5, .5)]
++    idx = [0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0]
++    blob = b"".join(struct.pack("<3f", *p) for p in pos) + b"".join(struct.pack("<H", i) for i in idx)
++    blob += b"\0" * ((4 - len(blob) % 4) % 4)
++    nodes = []
++
++    def add(item, x):
++        name, kids = item
++        i = len(nodes)
++        nodes.append({"name": name, "mesh": 0, "translation": [x, 0, 0]})
++        ch = [add(k, x + 2 * (n + 1)) for n, k in enumerate(kids)]
++        if ch:
++            nodes[i]["children"] = ch
++        return i
++
++    add(TWIN, 0)
++    doc = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": nodes,
++           "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
++           "accessors": [{"bufferView": 0, "componentType": 5126, "count": 8, "type": "VEC3",
++                          "min": [-.5, -.5, -.5], "max": [.5, .5, .5]},
++                         {"bufferView": 1, "componentType": 5123, "count": len(idx), "type": "SCALAR"}],
++           "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 96},
++                           {"buffer": 0, "byteOffset": 96, "byteLength": len(idx) * 2}],
++           "buffers": [{"byteLength": len(blob)}]}
++    js = json.dumps(doc).encode()
++    js += b" " * ((4 - len(js) % 4) % 4)
++    return (struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(blob))
++            + struct.pack("<II", len(js), 0x4E4F534A) + js + struct.pack("<II", len(blob), 0x004E4942) + blob)
++
++
++@pytest.fixture
++def twin():
++    store = Store(":memory:")
++    pipeline = CommandPipeline(store)
++    pid = store.create_project("Data center", new_project("Data center"))
++    data = _twin_glb()
++    store.add_insight_model("dc.glb", data, analyse_glb(data), pid)
++    SI.apply(store, pid, {})  # every function / location identified from the 3D scene
++    yield store, pipeline, pid
++    store.close()
++
++
++def _commit(pipeline, pid, params):
++    r = pipeline.execute(pid, "generate_from_functions", params)
++    assert r["ok"], r["errors"]
++    assert r["status"] == "pending_approval"  # major tool: the person validates
++    assert pipeline.commit_change(pid, r["command_id"])["ok"]
++    return r
++
++
++def test_plan_of_a_location_groups_its_feeders(twin):
++    store, pipeline, pid = twin
++    p = TG.plan(store, pid, "+TGBT-A")
++    (g,) = p["groups"]
++    assert g["recipe"] == "feeder_breaker" and g["location"] == "+TGBT-A" and g["params"]["count"] == 3
++    assert [f["code"] for f in g["functions"]] == ["=FDR11", "=FDR12", "=FDR13"]
++    assert [f["designation"] for f in g["functions"]] == ["Q11", "Q12", "Q13"]  # read on the 3D objects
++    assert p["skipped"] == [] and W.list_locations(store, pid)["totals"]["devices"] == 0  # nothing written
++
++
++def test_plan_of_the_whole_twin_says_what_is_skipped_and_why(twin):
++    store, pipeline, pid = twin
++    p = TG.plan(store, pid)
++    recipes = sorted(g["recipe"] for g in p["groups"])
++    assert recipes == ["feeder_breaker", "generator_ats", "ups"]
++    ats = next(g for g in p["groups"] if g["recipe"] == "generator_ats")
++    assert [f["code"] for f in ats["functions"]] == ["=ATS1"] and ats["params"]["generator"] == "Groupe électrogène =GEN1"
++    why = {s["code"]: s["reason"] for s in p["skipped"]}
++    assert "pas encore de schéma" in why["=TR1"]          # reference function without a recipe
++    assert "spécifique au projet" in why["=ACS1"]          # no reference function chosen
++    assert "dessinée avec =ATS1" in why["=GEN1"]           # one transfer switch, not two
++    with pytest.raises(ApiError):
++        TG.plan(store, pid, "+NOWHERE")
++    with pytest.raises(ApiError):
++        TG.plan(store, pid, codes=["=NOPE1"])
++
++
++def test_generation_ties_devices_to_the_twin_in_one_revision(twin):
++    store, pipeline, pid = twin
++    r = _commit(pipeline, pid, TG.resolve(store, pid, {"location": "+TGBT-A",
++                                                          "overrides": {"feeder_breaker": {"rating": 250, "section": "95"}}}))
++    funcs = {f["code"]: f for f in r["data"]["functions"]}
++    assert funcs["=FDR11"]["devices"][0] == "Q11" and funcs["=FDR13"]["device_count"] == 5  # Q + 4 terminals
++    assert "250 A" in r["data"]["notes"][0]
++    assert pipeline.run_drc_tool(pid)["errors"] == []
++    project = store.load_project(pid)
++    (dg,) = project.diagrams
++    assert dg.attrs["locmach"] == "+TGBT-A" and dg.title == "+TGBT-A – Départs Q11–Q13"
++    q11 = next(dev for dev in dg.devices if dev.informations.get("plant") == "=FDR11" and "disjonct" in dev.qet_type)
++    assert q11.informations["location"] == "+TGBT-A" and q11.informations["function"].startswith("=FDR11")
++    d = W.list_locations(store, pid)
++    fdr = {f["code"]: f for f in d["plants"]}
++    assert all(fdr[c]["devices"] == 5 and fdr[c]["locations"] == [{"code": "+TGBT-A", "devices": 5}]
++               for c in ("=FDR11", "=FDR12", "=FDR13"))
++    # drawn once: asked again, nothing left to draw in this location
++    assert all("déjà dessinée" in s["reason"] for s in TG.plan(store, pid, "+TGBT-A")["skipped"])
++    with pytest.raises(ApiError):
++        TG.resolve(store, pid, {"location": "+TGBT-A"})
++    # one revision: undone in one step
++    assert pipeline.undo(pid)["ok"]
++    assert not store.load_project(pid).diagrams
++
++
++def test_whole_twin_drc_clean(twin):
++    store, pipeline, pid = twin
++    r = _commit(pipeline, pid, TG.resolve(store, pid, {}))
++    assert {f["code"] for f in r["data"]["functions"]} == {"=FDR11", "=FDR12", "=FDR13", "=UPS1", "=ATS1"}
++    assert pipeline.run_drc_tool(pid)["errors"] == []
++    titles = [d.title for d in store.load_project(pid).diagrams]
++    assert len(titles) == 1 + 2 + 1 and all(t.startswith("+SALLE-ELECTRIQUE") or t.startswith("+TGBT-A") for t in titles)
++
++
++def test_a_designation_already_used_is_not_duplicated():
++    store = Store(":memory:")
++    pipeline = CommandPipeline(store)
++    pid = import_qet_file(store, MOTOR)
++    used = {dev.reference for _, dev in store.load_project(pid)._all_devices() if dev.reference}
++    taken = sorted(u for u in used if u.startswith("Q"))[0]
++    groups = [{"recipe": "feeder_breaker", "location": "+X1", "params": {"count": 1},
++               "functions": [{"code": "=F1", "designation": taken}]}]
++    r = _commit(pipeline, pid, {"groups": groups})
++    assert taken not in r["data"]["functions"][0]["devices"]
++    assert pipeline.run_drc_tool(pid)["errors"] == []
++    store.close()
++
++
++@pytest.mark.parametrize("groups", [
++    [],
++    [{"recipe": "nope", "functions": [{"code": "=A1"}]}],
++    [{"recipe": "feeder_breaker", "params": {"count": 2}, "functions": [{"code": "=A1"}]}],  # count != functions
++    [{"recipe": "ups", "functions": [{"code": "=A1"}, {"code": "=A2"}]}],                   # one function per circuit
++    [{"recipe": "ups", "functions": [{"code": "A1"}]}],                                       # not a function code
++])
++def test_malformed_groups_are_rejected(twin, groups):
++    store, pipeline, pid = twin
++    r = pipeline.execute(pid, "generate_from_functions", {"groups": groups})
++    assert not r["ok"]
++
++
++def test_assistant_offline_draws_a_location_from_the_twin(twin):
++    from electra_backend.assistant.agent import Assistant, tool_definitions
++
++    store, pipeline, pid = twin
++    assert "generate_from_functions" in {t["name"] for t in tool_definitions()}
++    a = Assistant(store, pipeline)
++    sid = a.open_session(pid, "u")["id"]
++    out = a.send(sid, "Génère les schémas de +TGBT-A", module="warehouse")
++    (p,) = out["proposals"]
++    assert p["tool"] == "generate_from_functions" and "=FDR11" in out["reply"] and "Q11" in out["reply"]
++    assert not store.load_project(pid).diagrams  # a proposal only
++    assert a.decide(sid, p["command_id"], True)["result"]["ok"]
++    assert len(store.load_project(pid).diagrams) == 1
++    out = a.send(sid, "Génère les schémas de +TGBT-A", module="warehouse")  # nothing left to draw: says why
++    assert not out["proposals"] and "déjà dessinée" in out["reply"]
++
++
++def test_assistant_offline_reads_rating_and_section(twin):
++    from electra_backend.assistant.agent import Assistant
++
++    store, pipeline, pid = twin
++    a = Assistant(store, pipeline)
++    sid = a.open_session(pid, "u")["id"]
++    out = a.send(sid, "Génère les schémas de +TGBT-A avec des départs 250 A, section 95 mm²", module="warehouse")
++    (p,) = out["proposals"]
++    assert p["params"]["groups"][0]["params"]["rating"] == 250 and p["params"]["groups"][0]["params"]["section"] == "95"
++    assert any("250 A" in n and "95 mm²" in n for n in p["notes"])
++
++
++def test_http_plan_and_generate():
++    import tempfile
++    import urllib.error
++    import urllib.request
++
++    from electra_backend.api import serve
++
++    tmp = tempfile.mkdtemp()
++    store = Store(os.path.join(tmp, "s.sqlite"))
++    pid = store.create_project("Data center", new_project("Data center"))
++    data = _twin_glb()
++    store.add_insight_model("dc.glb", data, analyse_glb(data), pid)
++    SI.apply(store, pid, {})
++    httpd = serve(store, port=0)
++    base = f"http://127.0.0.1:{httpd.server_address[1]}"
++
++    def post(path, body):
++        req = urllib.request.Request(base + path, json.dumps(body).encode(), {"Content-Type": "application/json"})
++        try:
++            with urllib.request.urlopen(req) as r:
++                return r.status, json.loads(r.read())
++        except urllib.error.HTTPError as e:
++            return e.code, json.loads(e.read())
++
++    try:
++        st, plan = post(f"/warehouse/projects/{pid}/generate/plan", {"location": "+TGBT-A"})
++        assert st == 200 and plan["counts"]["functions"] == 3 and not store.load_project(pid).diagrams
++        st, r = post(f"/warehouse/projects/{pid}/generate", {"location": "+TGBT-A"})
++        assert st == 200 and r["status"] == "pending_approval" and r["command_id"]
++        st, r = post(f"/warehouse/projects/{pid}/generate", {"location": "+NOWHERE"})
++        assert st == 404 or st == 400
++    finally:
++        httpd.shutdown()
++        store.close()

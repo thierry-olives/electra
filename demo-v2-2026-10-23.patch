@@ -1,0 +1,774 @@
+diff --git a/electra_backend/assistant/agent.py b/electra_backend/assistant/agent.py
+index 907e812..0c40599 100644
+--- a/electra_backend/assistant/agent.py
++++ b/electra_backend/assistant/agent.py
+@@ -44,7 +44,7 @@ MAX_STEPS = 12
+ from . import lang as _L  # noqa: E402  (messages added to replies, in the reply language)
+ RESULT_CHARS = 12000
+ PROJECT_FREE_TOOLS = {"create_project", "list_projects", "get_portfolio", "list_recipes", "list_library_symbols",
+-                      "import_attachment", "read_attachment", "search_docs"}
++                      "import_attachment", "read_attachment", "search_docs", "propose_project_structure"}
+ HUMAN_ONLY = {"commit_change", "reject_change", "rollback_change"}
+ 
+ _JSON_TYPES = {str: "string", bool: "boolean", int: "integer", dict: "object", list: "array"}
+@@ -104,6 +104,21 @@ def tool_definitions() -> list:
+                         "« Analyser » on the document (ask them to).",
+          "input_schema": {"type": "object", "properties": {"document_id": {"type": "string"},
+                                                            "offset": {"type": "integer"}}, "required": ["document_id"]}},
++        {"name": "propose_project_structure",
++         "description": "Propose a new project of EtapX Manage with its sub-projects, in one proposal (e.g. 'Data Center' "
++                        "with the sub-projects Power (schematic), Cooling and Security). Nothing is created before the "
++                        "person clicks Apply. type: 'design' = schematic (opens in EtapX Design), 'manage' = non-schematic "
++                        "(management only, the default). category: the project type, a preset (Management, Engineering, "
++                        "Manufacturing, Governance and coordination, Cost Management and Procurement, Testing and "
++                        "Commissioning) or a new name. [needs human approval]",
++         "input_schema": {"type": "object", "properties": {
++             "summary": {"type": "string", "description": "One sentence: what the proposal does (in the reply language)"},
++             "title": {"type": "string"}, "type": {"type": "string", "enum": ["manage", "design"]},
++             "category": {"type": "string"}, "client": {"type": "string"},
++             "sub_projects": {"type": "array", "items": {"type": "object", "properties": {
++                 "title": {"type": "string"}, "type": {"type": "string", "enum": ["manage", "design"]},
++                 "category": {"type": "string"}}, "required": ["title"]}}},
++             "required": ["title"]}},
+         {"name": "propose_management_changes",
+          "description": "Propose changes to the project's management data (EtapX Manage). Nothing is applied: the person "
+                         "reviews the list and clicks Apply. One call = one proposal; group everything in it. Actions (op): "
+@@ -267,6 +282,8 @@ class ToolExecutor:
+             return self._attachment_tool(name, params)
+         if name == "search_docs":
+             return self._search_docs(params)
++        if name == "propose_project_structure":
++            return self._structure_tool(params)
+         if name == "get_portfolio":
+             from .. import manage as G
+ 
+@@ -339,6 +356,28 @@ class ToolExecutor:
+ 
+     # ---- EtapX Manage
+ 
++    def _structure_tool(self, params):
++        """propose_project_structure: a project and its sub-projects, created only when the person applies."""
++        from .. import manage as G
++        import uuid as _uuid
++
++        params = dict(params or {})
++        summary = params.pop("summary", None)
++        checked = G.validate_structure(self.store, params)
++        title = checked["structure"]["title"]
++        n = len(checked["structure"]["sub_projects"])
++        prop = {"project_id": None, "command_id": f"mgs_{_uuid.uuid4().hex[:12]}", "revision_id": None,
++                "tool": "propose_project_structure", "kind": "manage_structure", "params": checked["structure"],
++                "status": "pending_approval",
++                "summary": summary or f"Projet « {title} » et {n} sous-projet(s)",
++                "summary_en": summary or f"Project “{title}” and {n} sub-project(s)",
++                "notes": checked["fr"], "notes_en": checked["en"], "errors": [], "warnings": [], "previews": []}
++        self.turn["proposals"].append(prop)
++        return {"ok": True, "status": "pending_approval", "command_id": prop["command_id"],
++                "data": {"summary": prop["summary"], "changes": prop["notes"],
++                         "next": "the person reviews the proposal and clicks Apply or Reject in EtapX Manage"},
++                "errors": [], "warnings": []}
++
+     def _manage_tool(self, pid, name, params):
+         from .. import manage as G
+ 
+@@ -903,6 +942,8 @@ class Assistant:
+         props = {p["command_id"]: p for p in self._open_proposals(session_id)}
+         if command_id not in props:
+             raise ApiError("NOT_FOUND", f"{command_id} is not a proposal of assistant session {session_id}")
++        if props[command_id].get("kind") == "manage_structure":
++            return self._decide_structure(session, props[command_id], approve)
+         if props[command_id].get("kind") == "manage":
+             return self._decide_manage(session, props[command_id], approve)
+         if props[command_id].get("kind") == "warehouse":
+@@ -920,6 +961,34 @@ class Assistant:
+         self._append_llm_user_note(session_id, note)
+         return {"result": result, "event": event, "project_id": pid, "session": session["id"]}
+ 
++    def _decide_structure(self, session, prop, approve: bool) -> dict:
++        """A project and its sub-projects (EtapX Manage): created here, once, when the person clicks Apply."""
++        from .. import manage as G
++
++        cid = prop["command_id"]
++        if any(m["role"] == "event" and m["content"].get("command_id") == cid
++               for m in self.store.get_assistant_messages(session["id"])):
++            raise ApiError("VALIDATION_ERROR", "proposal already decided")
++        pid = None
++        if approve:
++            try:
++                made = G.create_structure(self.store, prop["params"])
++                pid = made["project"]["id"]
++                result = {"ok": True, "data": {"project_id": pid, "sub_projects": [s["id"] for s in made["sub_projects"]]},
++                          "errors": [], "warnings": []}
++            except ApiError as exc:
++                result = {"ok": False, "data": None, "errors": [exc.to_dict()], "warnings": []}
++        else:
++            result = {"ok": True, "data": None, "errors": [], "warnings": []}
++        event = {"command_id": cid, "tool": prop["tool"], "kind": "manage", "approved": approve, "ok": result["ok"],
++                 "revision_id": None, "errors": result["errors"]}
++        self.store.append_assistant_message(session["id"], "event", event)
++        note = (f"[Décision utilisateur] Proposition de projet {cid} "
++                + (f"APPLIQUÉE (projet {pid})" if approve and result["ok"] else "REJETÉE" if not approve
++                   else "NON APPLIQUÉE : " + json.dumps(result["errors"], ensure_ascii=False)))
++        self._append_llm_user_note(session["id"], note)
++        return {"result": result, "event": event, "project_id": pid, "session": session["id"]}
++
+     def _decide_manage(self, session, prop, approve: bool) -> dict:
+         """A management proposal (EtapX Manage): applied here, once, when the person clicks Apply."""
+         from .. import manage as G
+@@ -1026,7 +1095,8 @@ class Assistant:
+             where = (" La personne est sur le TABLEAU DE BORD de EtapX Manage (tous les projets) : ses questions portent "
+                      "sur l'ensemble des projets (avancement, retards, échéances, priorités, charge). Utilise get_portfolio ; "
+                      "pour agir sur un projet, open_project puis get_project_management / propose_management_changes. "
+-                     "Portefeuille : " + G.portfolio_line(self.store) + ".")
++                     "Pour créer un projet et ses sous-projets en une fois : propose_project_structure (type 'design' = "
++                     "schématique). Portefeuille : " + G.portfolio_line(self.store) + ".")
+         if not pid:
+             return "aucun projet ouvert." + where
+         r = self.pipeline.execute(pid, "get_project", {})
+diff --git a/electra_backend/assistant/offline.py b/electra_backend/assistant/offline.py
+index 3ad75a1..f4bce4b 100644
+--- a/electra_backend/assistant/offline.py
++++ b/electra_backend/assistant/offline.py
+@@ -168,6 +168,12 @@ class OfflinePlanner:
+         if HOWTO_RE.search(t) and not PROJECT_Q_RE.search(t):
+             return self._docs_answer(raw, t, execute), []
+ 
++        # ---- a project and its sub-projects in one proposal (EtapX Manage)
++        if re.search(r"\b(sous-projets?|sub-?projects?)\b", t) and re.search(r"(?:cr[ée]e[rz]?|nouveau|new|create)\b", t):
++            st = self._structure(raw, t, execute)
++            if st is not None:
++                return st, []
++
+         # ---- create project
+         m = re.search(r"(?:cr[ée]e[rz]?|nouveau|new|create)\b.{0,20}?\bproje(?:t|ct)\b"
+                       r"(?:\s+(?:nomm[ée]|appel[ée]|intitul[ée]|called|named))?\s*"
+@@ -365,7 +371,7 @@ class OfflinePlanner:
+                 and re.search(r"\b(distribution|unifilaire|single.line)\b", t) and re.search(r"(?<![\w=+])\+[A-Za-z0-9]", raw):
+             return self._distribution_from_twin(raw, t, execute)
+         if re.search(r"\b(identifi\w*|detect\w*|reconnai\w*|trouve\w*|identify\w*|find)\b", t) \
+-                and re.search(r"\b(3d|scene|glb|maquette)\b", t):
++                and re.search(r"\b(3d|scene|glb|maquette|twin|jumeau)\b", t):
+             return self._identify_scene(execute)
+         fn_words = r"fonctions?|functions?|systemes?|systèmes?|systems?"
+         noun = r"(installations?|plants?|" + fn_words + r"|localisations?|locations?|emplacements?)"
+@@ -492,6 +498,46 @@ class OfflinePlanner:
+                      "Vérifiez la proposition puis cliquez sur Appliquer (rien n'est modifié avant).")
+         return "\n".join(l for l in lines if l)
+ 
++    def _structure(self, raw, t, execute):
++        """« Create the project “Data Center” (Engineering) with the sub-projects “Data Center – Power”
++        (schematic), “Data Center – Cooling” and “Data Center – Security” » -> propose_project_structure."""
++        E = self.en
++        q = r"[\"«“']\s*([^\"»”']+?)\s*[\"»”']"
++        head = re.search(r"\bproje(?:t|ct)\b\s*(?:nomm[ée]|appel[ée]|called|named)?\s*" + q + r"\s*(?:\(([^)]*)\))?", raw, re.I)
++        tail = re.search(r"\b(?:sous-projets?|sub-?projects?)\b(.*)$", raw, re.I | re.S)
++        if not head or not tail:
++            return None
++        params = {"title": head.group(1).strip()}
++        cat = (head.group(2) or "").strip()
++        if cat:
++            if re.search(r"\b(schéma|schematic)", cat, re.I) and not re.search(r"non", cat, re.I):
++                params["type"] = "design"
++            else:
++                params["category"] = cat
++        subs = []
++        for m in re.finditer(q + r"\s*(?:\(([^)]*)\))?", tail.group(1)):
++            sub = {"title": m.group(1).strip()}
++            note = (m.group(2) or "").strip()
++            if note and re.search(r"(schéma|schematic)", note, re.I) and not re.search(r"non", note, re.I):
++                sub["type"] = "design"
++            elif note:
++                sub["category"] = note
++            subs.append(sub)
++        if not subs:
++            return None
++        params["sub_projects"] = subs
++        r = execute("propose_project_structure", params)
++        if not r.get("ok"):
++            return self._fail(r)
++        lines = [f"Proposal: the project “{params['title']}” and {len(subs)} sub-project(s):" if E else
++                 f"Proposition : le projet « {params['title']} » et {len(subs)} sous-projet(s) :"]
++        for sp in subs:
++            sch = sp.get("type") == "design"
++            lines.append(f"• {sp['title']}" + ((" (schematic)" if E else " (schématique)") if sch else ""))
++        lines.append("Review the proposal and click Apply (nothing is created before)." if E else
++                     "Vérifiez la proposition puis cliquez sur Appliquer (rien n'est créé avant).")
++        return "\n".join(lines)
++
+     def _find_location(self, d, kind, code):
+         rows = d["functions"] if kind == "plant" else d["locations"]
+         hits = [x for x in rows if x["code"] == code]
+diff --git a/electra_backend/handlers.py b/electra_backend/handlers.py
+index 0652bf4..7b9b908 100644
+--- a/electra_backend/handlers.py
++++ b/electra_backend/handlers.py
+@@ -347,8 +347,14 @@ def m_generate_distribution(p, a):
+                  + [{"op": "create", "entity": "Conductor", "id": c["id"], "after": c} for c in conds])
+         ndev, ncond = ndev + len(devs), ncond + len(conds)
+         stack += r.get("children") or []
++    ids = [x for x in (res.get("diagram_ids") or [d.id])]
++    nf = len(res["feeders"])
+     data = {"diagram_id": d.id, "folio": folio.folio_to_dict(p, d), "feeders": res["feeders"],
+-            "diagram_ids": res["diagram_ids"], "devices": ndev, "conductors": ncond}
++            "diagram_ids": res["diagram_ids"], "devices": ndev, "conductors": ncond,
++            # the proposal card shows these folios and this summary (assistant)
++            "folios": [{"id": i, "title": p._diagram_of(i).title} for i in ids],
++            "summary": f"Schéma de distribution « {d.title} » : {nf} départ(s), {ndev} symbole(s), {ncond} conducteur(s)",
++            "summary_en": f"Distribution diagram “{d.title}”: {nf} feeder(s), {ndev} symbol(s), {ncond} conductor(s)"}
+     # DRC scope: every device created, on this folio AND the sub-boards' folios
+     created = [op["id"] for op in diff if op["entity"] == "Device"]
+     return _out(data, diff, {"diagram_id": d.id, "entity_ids": created}, changes=ndev + ncond)
+diff --git a/electra_backend/manage.py b/electra_backend/manage.py
+index 22aeb54..6cb1db0 100644
+--- a/electra_backend/manage.py
++++ b/electra_backend/manage.py
+@@ -827,3 +827,71 @@ def apply_actions(store, project_id: str, raw_actions: list) -> list:
+             delete_item(store, act["id"])
+             results.append({"op": op, "id": act["id"]})
+     return results
++
++
++# ---- a project and its sub-projects, proposed by the AI assistant -------------------------------
++MAX_SUB_PROJECTS = 30
++
++
++def _category_key(v) -> str:
++    """'Engineering', 'engineering' or 'Governance and coordination' -> the preset key; another
++    text is kept as a free project type."""
++    s = str(v or "").strip()
++    if not s:
++        return ""
++    low = s.lower()
++    for k, name in CATEGORY_NAMES.items():
++        if low in (k, name.lower()) or name.lower().startswith(low):
++            return k
++    return s[:80]
++
++
++def validate_structure(store, params) -> dict:
++    """{title, type?, category?, client?, sub_projects: [{title, type?, category?}]} checked WITHOUT
++    creating anything. type: "design" (schematic, opens in EtapX Design) or "manage" (non-schematic).
++    -> {"structure": normalized, "fr": [lines], "en": [lines]}. Raises ApiError (VALIDATION_ERROR)."""
++    if not isinstance(params, dict):
++        _bad("object expected")
++    title = str(params.get("title") or "").strip()[:120]
++    if not title:
++        _bad("title required")
++
++    def one(p, where):
++        ptype = str(p.get("type") or "manage").strip().lower()
++        ptype = {"schematic": "design", "non-schematic": "manage", "management": "manage"}.get(ptype, ptype)
++        if ptype not in PROJECT_TYPES:
++            _bad(f"{where}: type one of {list(PROJECT_TYPES)} (design = schematic)")
++        return ptype
++
++    top = {"title": title, "type": one(params, "project"), "category": _category_key(params.get("category")),
++           "client": str(params.get("client") or "").strip()[:120]}
++    subs = params.get("sub_projects") or []
++    if not isinstance(subs, list) or len(subs) > MAX_SUB_PROJECTS:
++        _bad(f"sub_projects: a list of at most {MAX_SUB_PROJECTS}")
++    seen, out_subs = set(), []
++    for n, s in enumerate(subs, 1):
++        if not isinstance(s, dict) or not str(s.get("title") or "").strip():
++            _bad(f"sub-project {n}: title required")
++        st = str(s["title"]).strip()[:120]
++        if st.lower() in seen or st.lower() == title.lower():
++            _bad(f"sub-project {n}: « {st} » appears twice")
++        seen.add(st.lower())
++        out_subs.append({"title": st, "type": one(s, f"sub-project {n}"),
++                         "category": _category_key(s.get("category")) or top["category"]})
++    kind = lambda t: ("schéma", "schematic") if t == "design" else ("sans schéma", "non-schematic")  # noqa: E731
++    fr = [f"Créer le projet « {title} » ({kind(top['type'])[0]}" + (f", {CATEGORY_NAMES.get(top['category'], top['category'])}" if top["category"] else "") + ")"]
++    en = [f"Create the project “{title}” ({kind(top['type'])[1]}" + (f", {CATEGORY_NAMES.get(top['category'], top['category'])}" if top["category"] else "") + ")"]
++    for s in out_subs:
++        fr.append(f"  └ sous-projet « {s['title']} » ({kind(s['type'])[0]})")
++        en.append(f"  └ sub-project “{s['title']}” ({kind(s['type'])[1]})")
++    return {"structure": dict(top, sub_projects=out_subs), "fr": fr, "en": en}
++
++
++def create_structure(store, params) -> dict:
++    """Create the project and its sub-projects (a human clicked Apply). Validated again first."""
++    s = validate_structure(store, params)["structure"]
++    meta = {k: s[k] for k in ("category", "client") if s.get(k)}
++    top = create_project(store, s["title"], s["type"], "", meta)
++    subs = [create_project(store, sp["title"], sp["type"], top["id"], {"category": sp["category"]} if sp["category"] else None)
++            for sp in s["sub_projects"]]
++    return {"project": top, "sub_projects": subs}
+diff --git a/electra_backend/manufacturing.py b/electra_backend/manufacturing.py
+index 08ed15e..e7efd94 100644
+--- a/electra_backend/manufacturing.py
++++ b/electra_backend/manufacturing.py
+@@ -103,6 +103,16 @@ def _load(store, project_id: str, revision_id: Optional[str] = None):
+     return store.load_project(project_id, revision_id)
+ 
+ 
++def _built_diagrams(p):
++    """The folios whose devices are built: the distribution diagram (single-line) and the synoptics
++    only represent devices drawn on the wiring folios, so they are left out of the manufacturing
++    views (otherwise Q11 of the single-line would be counted a second time)."""
++    from qet_parser import distribution, synoptic
++
++    dist = distribution.distribution_diagram_ids(p)
++    return [d for d in p.diagrams if d.id not in dist and not synoptic.synoptic_kind(d)]
++
++
+ def _loc_of(dev, d) -> str:
+     return dev.informations.get("location", "") or d.attrs.get("locmach", "") or NO_LOCATION
+ 
+@@ -165,14 +175,14 @@ def locations(store, project_id: str, project=None) -> list:
+     labels = _labels(store, project_id)
+     devs, wires = {}, {}
+     by_id = {}
+-    for d in p.diagrams:
++    for d in _built_diagrams(p):
+         for dev in d.devices:
+             by_id[dev.id] = (dev, d)
+             if dev.link_type in SKIP_LINK_TYPES:
+                 continue
+             loc = _loc_of(dev, d)
+             devs[loc] = devs.get(loc, 0) + 1
+-    for d in p.diagrams:
++    for d in _built_diagrams(p):
+         for c in d.conductors:
+             for did in {c.device1_id, c.device2_id}:
+                 if did in by_id:
+@@ -197,7 +207,7 @@ def bom(store, project_id: str, location: Optional[str] = None, revision_id: Opt
+     p = project or _load(store, project_id, revision_id)
+     labels = _labels(store, project_id)
+     groups: dict = {}
+-    for d in p.diagrams:
++    for d in _built_diagrams(p):
+         for dev in d.devices:
+             info = dev.informations
+             if dev.link_type in NON_BOM_LINK_TYPES or is_true(info.get("exclude_from_bom")):
+@@ -278,16 +288,16 @@ def wiring(store, project_id: str, location: Optional[str] = None, revision_id:
+     p = project or _load(store, project_id, revision_id)
+     lengths = get_settings(store, project_id)["lengths"]
+     by_id = {}
+-    for d in p.diagrams:
++    for d in _built_diagrams(p):
+         for dev in d.devices:
+             by_id[dev.id] = (dev, d)
+     ends: dict = {}  # (device_id, terminal_id) -> number of wires on it (twin ferrule at 2)
+-    for d in p.diagrams:
++    for d in _built_diagrams(p):
+         for c in d.conductors:
+             for k in ((c.device1_id, c.terminal1_id), (c.device2_id, c.terminal2_id)):
+                 ends[k] = ends.get(k, 0) + 1
+     wires = []
+-    for d in p.diagrams:
++    for d in _built_diagrams(p):
+         for c in d.conductors:
+             a, b = by_id.get(c.device1_id), by_id.get(c.device2_id)
+             la, lb = (_loc_of(*a) if a else NO_LOCATION), (_loc_of(*b) if b else NO_LOCATION)
+@@ -355,7 +365,7 @@ def labels(store, project_id: str, location: Optional[str] = None, kinds=None, r
+         acc[k] = acc.get(k, 0) + n
+ 
+     if "wire" in kinds:
+-        for d in p.diagrams:
++        for d in _built_diagrams(p):
+             for c in d.conductors:
+                 num = _text(c.num, 100)
+                 if not num:
+@@ -364,7 +374,7 @@ def labels(store, project_id: str, location: Optional[str] = None, kinds=None, r
+                     loc = _loc_of(*by_id[did]) if did in by_id else NO_LOCATION
+                     if _match(loc, location):
+                         add("wire", num, loc)
+-    for d in p.diagrams:
++    for d in _built_diagrams(p):
+         for dev in d.devices:
+             if dev.link_type in NON_BOM_LINK_TYPES:
+                 continue
+diff --git a/electra_backend/static/app.js b/electra_backend/static/app.js
+index d5fdd50..2476e6d 100644
+--- a/electra_backend/static/app.js
++++ b/electra_backend/static/app.js
+@@ -2096,11 +2096,18 @@ state.selectedAnnotation = null; // {kind: "text"|"shape", id}
+ state.lastMouse = null;       // last cursor position in folio coordinates
+ state.nudge = null;           // pending arrow-key move
+ 
+-const INFO_FIELDS = [
++const INFO_FIELDS_FR = [
+   ["function", "Fonction"], ["location", "Localisation (+)"], ["plant", "Installation (=)"], ["comment", "Commentaire"],
+   ["designation", "Désignation"], ["description", "Description"], ["manufacturer", "Fabricant"],
+   ["manufacturer_reference", "Référence fabricant"], ["supplier", "Fournisseur"], ["quantity", "Quantité"], ["unity", "Unité"],
+ ];
++const INFO_FIELDS_EN = [
++  ["function", "Function"], ["location", "Location (+)"], ["plant", "Function (=)"], ["comment", "Comment"],
++  ["designation", "Designation"], ["description", "Description"], ["manufacturer", "Manufacturer"],
++  ["manufacturer_reference", "Manufacturer reference"], ["supplier", "Supplier"], ["quantity", "Quantity"], ["unity", "Unit"],
++];
++// the element information labels in the interface language (French, else English)
++const infoFields = () => (typeof PREFS !== "undefined" && PREFS.lang === "fr" ? INFO_FIELDS_FR : INFO_FIELDS_EN);
+ 
+ function typing(evt) {
+   const tag = (evt.target && evt.target.tagName) || "";
+@@ -2405,7 +2412,7 @@ async function undoRedo(dir) {
+   if (!state.projectId) return;
+   const r = await postJSON(`/projects/${state.projectId}/tools/${dir}`, { params: {} });
+   if (!r.ok) { setStatus(errorText(r), "warn"); updateNavButtons(); return; }
+-  setStatus(dir === "undo" ? "Modification annulée." : "Modification rétablie.", "ok");
++  setStatus(dir === "undo" ? npL("Modification annulée.", "Change undone.") : npL("Modification rétablie.", "Change redone."), "ok");
+   clearPendingBanner();
+   await afterFolioChange();
+ }
+@@ -2609,13 +2616,13 @@ async function fillDeviceExtras(container, dev) {
+   if (!r.ok || state.selectedDeviceId !== dev.id) return;
+   const d = r.data;
+   const info = d.informations || {};
+-  container.innerHTML = `<div class="inspector-field" id="dev-infos"><label>Informations de l'élément</label>
+-    <div class="info-grid">${INFO_FIELDS.map(([k, lab]) => `<span>${esc(lab)}</span><input type="text" data-info="${k}" value="${esc(info[k] || "")}">`).join("")}
+-    <span>Statut</span><select data-status><option value="draft">brouillon</option><option value="validated">validé</option><option value="obsolete">obsolète</option></select></div></div>`;
++  container.innerHTML = `<div class="inspector-field" id="dev-infos"><label>${npL("Informations de l'élément", "Element information")}</label>
++    <div class="info-grid">${infoFields().map(([k, lab]) => `<span>${esc(lab)}</span><input type="text" data-info="${k}" value="${esc(info[k] || "")}">`).join("")}
++    <span>${npL("Statut", "Status")}</span><select data-status><option value="draft">${npL("brouillon", "draft")}</option><option value="validated">${npL("validé", "validated")}</option><option value="obsolete">${npL("obsolète", "obsolete")}</option></select></div></div>`;
+   container.querySelector("[data-status]").value = d.status || "draft";
+   const save = document.createElement("button");
+   save.className = "primary";
+-  save.textContent = "Enregistrer les informations";
++  save.textContent = npL("Enregistrer les informations", "Save the information");
+   save.onclick = async () => {
+     const changed = {};
+     container.querySelectorAll("[data-info]").forEach((i) => { if ((info[i.dataset.info] || "") !== i.value) changed[i.dataset.info] = i.value; });
+@@ -3285,11 +3292,14 @@ document.getElementById("canvas").addEventListener("pointerdown", (evt) => {
+ // history, undo). The frame / title block become the project's defaults, so
+ // folios added later get them too.
+ 
++// the wizard's texts: French, else English (the interface languages beyond fr/en read English here)
++function npL(fr, en) { return typeof PREFS !== "undefined" && PREFS.lang === "fr" ? fr : en; }
++
+ const FRAME_PRESETS = [
+-  { id: "qet", label: "Standard — 17 colonnes × 8 lignes (60 × 80)", cols: 17, rows: 8, colsize: 60, rowsize: 80 },
+-  { id: "compact", label: "Compact — 12 colonnes × 6 lignes (60 × 80)", cols: 12, rows: 6, colsize: 60, rowsize: 80 },
+-  { id: "wide", label: "Large — 24 colonnes × 10 lignes (60 × 80)", cols: 24, rows: 10, colsize: 60, rowsize: 80 },
+-  { id: "custom", label: "Personnalisé…" },
++  { id: "qet", get label() { return npL("Standard — 17 colonnes × 8 lignes (60 × 80)", "Standard — 17 columns × 8 rows (60 × 80)"); }, cols: 17, rows: 8, colsize: 60, rowsize: 80 },
++  { id: "compact", get label() { return npL("Compact — 12 colonnes × 6 lignes (60 × 80)", "Compact — 12 columns × 6 rows (60 × 80)"); }, cols: 12, rows: 6, colsize: 60, rowsize: 80 },
++  { id: "wide", get label() { return npL("Large — 24 colonnes × 10 lignes (60 × 80)", "Wide — 24 columns × 10 rows (60 × 80)"); }, cols: 24, rows: 10, colsize: 60, rowsize: 80 },
++  { id: "custom", get label() { return npL("Personnalisé…", "Custom…"); } },
+ ];
+ 
+ function npTodayIso() {
+@@ -3303,52 +3313,52 @@ function openNewProjectWizard() {
+   bd.id = "np-backdrop";
+   bd.innerHTML = `
+   <form class="modal np-modal" id="np-form" autocomplete="off" novalidate>
+-    <h3>Nouveau projet</h3>
++    <h3>${npL("Nouveau projet", "New project")}</h3>
+     <div class="np-grid">
+-      <fieldset><legend>Projet</legend>
+-        <label>Titre du projet *<input type="text" id="np-title" maxlength="120" placeholder="ex : Armoire pompage station 3" required></label>
+-        <label>Auteur<input type="text" id="np-author" maxlength="80"></label>
++      <fieldset><legend>${npL("Projet", "Project")}</legend>
++        <label>${npL("Titre du projet *", "Project title *")}<input type="text" id="np-title" maxlength="120" placeholder="${npL("ex : Armoire pompage station 3", "e.g. Pump station 3 cabinet")}" required></label>
++        <label>${npL("Auteur", "Author")}<input type="text" id="np-author" maxlength="80"></label>
+         <label>Client<input type="text" id="np-client" maxlength="120"></label>
+-        <details><summary>Variables du projet</summary>
+-          <label>nom=valeur, une par ligne — utilisables dans le cartouche en %{nom}
++        <details><summary>${npL("Variables du projet", "Project variables")}</summary>
++          <label>${npL("nom=valeur, une par ligne — utilisables dans le cartouche en %{nom}", "name=value, one per line — usable in the title block as %{name}")}
+             <textarea id="np-vars" rows="3" placeholder="affaire=2026-114&#10;tension=400 V"></textarea></label>
+         </details>
+       </fieldset>
+-      <fieldset><legend>Cartouche par défaut</legend>
++      <fieldset><legend>${npL("Cartouche par défaut", "Default title block")}</legend>
+         <div class="np-row">
+-          <label>Installation (=)<input type="text" id="np-plant" maxlength="40" placeholder="ex : A1"></label>
+-          <label>Localisation (+)<input type="text" id="np-locmach" maxlength="40" placeholder="ex : CAB1"></label>
++          <label>${npL("Installation (=)", "Function (=)")}<input type="text" id="np-plant" maxlength="40" placeholder="${npL("ex : A1", "e.g. A1")}"></label>
++          <label>${npL("Localisation (+)", "Location (+)")}<input type="text" id="np-locmach" maxlength="40" placeholder="${npL("ex : CAB1", "e.g. CAB1")}"></label>
+         </div>
+         <div class="np-row">
+-          <label>Indice de révision<input type="text" id="np-indexrev" maxlength="10" value="A"></label>
++          <label>${npL("Indice de révision", "Revision index")}<input type="text" id="np-indexrev" maxlength="10" value="A"></label>
+           <label>Date<input type="date" id="np-date" value="${npTodayIso()}"></label>
+         </div>
+-        <label>Numéro de folio<select id="np-folio">
+-          <option value="%id">Numéro d'ordre (1, 2, 3…)</option>
+-          <option value="%id/%total">Numéro / total (1/3, 2/3…)</option>
+-          <option value="F%id">Préfixe F (F1, F2…)</option>
++        <label>${npL("Numéro de folio", "Folio number")}<select id="np-folio">
++          <option value="%id">${npL("Numéro d'ordre (1, 2, 3…)", "Sequence number (1, 2, 3…)")}</option>
++          <option value="%id/%total">${npL("Numéro / total (1/3, 2/3…)", "Number / total (1/3, 2/3…)")}</option>
++          <option value="F%id">${npL("Préfixe F (F1, F2…)", "Prefix F (F1, F2…)")}</option>
+         </select></label>
+       </fieldset>
+-      <fieldset><legend>Cadre des folios</legend>
++      <fieldset><legend>${npL("Cadre des folios", "Folio frame")}</legend>
+         <label>Format<select id="np-preset">${FRAME_PRESETS.map((p) => `<option value="${p.id}">${esc(p.label)}</option>`).join("")}</select></label>
+         <div class="np-row np-custom" hidden>
+-          <label>Colonnes<input type="number" id="np-cols" min="1" max="100" value="17"></label>
+-          <label>Largeur col.<input type="number" id="np-colsize" min="10" max="500" step="10" value="60"></label>
+-          <label>Lignes<input type="number" id="np-rows" min="1" max="52" value="8"></label>
+-          <label>Hauteur ligne<input type="number" id="np-rowsize" min="10" max="500" step="10" value="80"></label>
++          <label>${npL("Colonnes", "Columns")}<input type="number" id="np-cols" min="1" max="100" value="17"></label>
++          <label>${npL("Largeur col.", "Column width")}<input type="number" id="np-colsize" min="10" max="500" step="10" value="60"></label>
++          <label>${npL("Lignes", "Rows")}<input type="number" id="np-rows" min="1" max="52" value="8"></label>
++          <label>${npL("Hauteur ligne", "Row height")}<input type="number" id="np-rowsize" min="10" max="500" step="10" value="80"></label>
+         </div>
+         <p class="np-hint" id="np-frame-hint"></p>
+       </fieldset>
+-      <fieldset><legend>Folios à créer</legend>
+-        <label>Un titre de folio par ligne (au moins un)
+-          <textarea id="np-folios" rows="4">Schéma</textarea></label>
++      <fieldset><legend>${npL("Folios à créer", "Folios to create")}</legend>
++        <label>${npL("Un titre de folio par ligne (au moins un)", "One folio title per line (at least one)")}
++          <textarea id="np-folios" rows="4">${npL("Schéma", "Schematic")}</textarea></label>
+         <p class="np-hint" id="np-folios-hint"></p>
+       </fieldset>
+     </div>
+     <p class="np-error" id="np-error" hidden></p>
+     <div class="modal-actions">
+-      <button type="button" id="np-cancel">Annuler</button>
+-      <button type="submit" class="primary" id="np-create">Créer le projet</button>
++      <button type="button" id="np-cancel">${npL("Annuler", "Cancel")}</button>
++      <button type="submit" class="primary" id="np-create">${npL("Créer le projet", "Create project")}</button>
+     </div>
+   </form>`;
+   document.body.appendChild(bd);
+@@ -3361,12 +3371,12 @@ function openNewProjectWizard() {
+     if (!custom) { $("np-cols").value = p.cols; $("np-rows").value = p.rows; $("np-colsize").value = p.colsize; $("np-rowsize").value = p.rowsize; }
+     const c = +$("np-cols").value, r = +$("np-rows").value;
+     const last = r >= 1 && r <= 52 ? (r <= 26 ? String.fromCharCode(64 + r) : "A" + String.fromCharCode(64 + r - 26)) : "?";
+-    $("np-frame-hint").textContent = `Repérage des cases : colonnes 1 à ${c || "?"}, lignes A à ${last}. Surface utile ${(c * +$("np-colsize").value) || "?"} × ${(r * +$("np-rowsize").value) || "?"}.`;
++    $("np-frame-hint").textContent = npL(`Repérage des cases : colonnes 1 à ${c || "?"}, lignes A à ${last}. Surface utile ${(c * +$("np-colsize").value) || "?"} × ${(r * +$("np-rowsize").value) || "?"}.`, `Grid: columns 1 to ${c || "?"}, rows A to ${last}. Drawing area ${(c * +$("np-colsize").value) || "?"} × ${(r * +$("np-rowsize").value) || "?"}.`);
+   };
+   const folioTitles = () => $("np-folios").value.split("\n").map((x) => x.trim()).filter(Boolean);
+   const updateFolios = () => {
+     const n = folioTitles().length;
+-    $("np-folios-hint").textContent = n ? `${n} folio${n > 1 ? "s" : ""} ${n > 1 ? "seront créés" : "sera créé"}.` : "Aucun folio : un folio « Schéma » sera créé.";
++    $("np-folios-hint").textContent = n ? npL(`${n} folio${n > 1 ? "s" : ""} ${n > 1 ? "seront créés" : "sera créé"}.`, `${n} folio${n > 1 ? "s" : ""} will be created.`) : npL("Aucun folio : un folio « Schéma » sera créé.", "No folio: one “Schematic” folio will be created.");
+   };
+   preset.onchange = updateFrame;
+   for (const id of ["np-cols", "np-rows", "np-colsize", "np-rowsize"]) $(id).oninput = updateFrame;
+@@ -3394,32 +3404,32 @@ function npError(msg) {
+ async function submitNewProject(folioTitles) {
+   const v = (id) => document.getElementById(id).value.trim();
+   const title = v("np-title");
+-  if (!title) { npError("Le titre du projet est obligatoire."); document.getElementById("np-title").focus(); return; }
++  if (!title) { npError(npL("Le titre du projet est obligatoire.", "The project title is required.")); document.getElementById("np-title").focus(); return; }
+   const frame = { cols: +v("np-cols"), rows: +v("np-rows"), colsize: +v("np-colsize"), rowsize: +v("np-rowsize") };
+-  const bad = [["cols", 1, 100, "colonnes"], ["rows", 1, 52, "lignes"], ["colsize", 10, 500, "largeur de colonne"], ["rowsize", 10, 500, "hauteur de ligne"]]
++  const bad = [["cols", 1, 100, npL("colonnes", "columns")], ["rows", 1, 52, npL("lignes", "rows")], ["colsize", 10, 500, npL("largeur de colonne", "column width")], ["rowsize", 10, 500, npL("hauteur de ligne", "row height")]]
+     .find(([k, lo, hi]) => !Number.isFinite(frame[k]) || frame[k] < lo || frame[k] > hi || Math.round(frame[k]) !== frame[k]);
+-  if (bad) { npError(`Nombre de ${bad[3]} invalide : entier entre ${bad[1]} et ${bad[2]}.`); return; }
++  if (bad) { npError(npL(`Nombre de ${bad[3]} invalide : entier entre ${bad[1]} et ${bad[2]}.`, `Invalid ${bad[3]}: a whole number between ${bad[1]} and ${bad[2]}.`)); return; }
+   const vars = {};
+   for (const line of v("np-vars").split("\n")) {
+     const at = line.indexOf("=");
+     if (at > 0) vars[line.slice(0, at).trim()] = line.slice(at + 1).trim();
+-    else if (line.trim()) { npError(`Variable mal écrite : « ${line.trim()} » (attendu nom=valeur).`); return; }
++    else if (line.trim()) { npError(npL(`Variable mal écrite : « ${line.trim()} » (attendu nom=valeur).`, `Badly written variable: “${line.trim()}” (expected name=value).`)); return; }
+   }
+   const known = [...explorer.projects, ...explorer.archived].map((p) => (p.title || "").toLowerCase());
+   if (known.includes(title.toLowerCase()) && !document.getElementById("np-form").dataset.dupOk) {
+     document.getElementById("np-form").dataset.dupOk = "1";
+-    npError(`Un projet « ${title} » existe déjà. Cliquez de nouveau sur « Créer le projet » pour en créer un second.`);
++    npError(npL(`Un projet « ${title} » existe déjà. Cliquez de nouveau sur « Créer le projet » pour en créer un second.`, `A project “${title}” already exists. Click “Create project” again to create a second one.`));
+     return;
+   }
+   npError("");
+   const btn = document.getElementById("np-create");
+-  btn.disabled = true; btn.textContent = "Création…";
++  btn.disabled = true; btn.textContent = npL("Création…", "Creating…");
+ 
+   const author = v("np-author"), client = v("np-client");
+   const created = await postJSON("/projects", { new: { title, author, client: client || undefined } });
+   if (!created.project_id) {
+-    btn.disabled = false; btn.textContent = "Créer le projet";
+-    npError(`Création refusée : ${((created.errors || [{}])[0]).message || "erreur inconnue"}`);
++    btn.disabled = false; btn.textContent = npL("Créer le projet", "Create project");
++    npError(npL(`Création refusée : ${((created.errors || [{}])[0]).message || "erreur inconnue"}`, `Creation refused: ${((created.errors || [{}])[0]).message || "unknown error"}`));
+     return;
+   }
+   const pid = created.project_id;
+@@ -3434,7 +3444,7 @@ async function submitNewProject(folioTitles) {
+     if (!r.ok) problems.push(`variables : ${errorText(r)}`);
+   }
+   let first = null;
+-  for (const ft of folioTitles.length ? folioTitles : ["Schéma"]) {
++  for (const ft of folioTitles.length ? folioTitles : [npL("Schéma", "Schematic")]) {
+     const r = await tool("create_diagram", { title: ft });
+     if (!r.ok) { problems.push(`folio « ${ft} » : ${errorText(r)}`); continue; }
+     if (!first) first = r.data.id;
+@@ -3443,8 +3453,8 @@ async function submitNewProject(folioTitles) {
+   await refreshProjectList(pid);
+   if (first && state.diagramId !== first) await openFolio(first);
+   document.dispatchEvent(new CustomEvent("electra:project-created", { detail: { id: pid, how: "new" } }));
+-  if (problems.length) setStatus(`Projet « ${title} » créé, mais : ${problems.join(" ; ")}`, "warn");
+-  else setStatus(`Projet « ${title} » créé avec ${folioTitles.length || 1} folio${(folioTitles.length || 1) > 1 ? "s" : ""}.`, "ok");
++  if (problems.length) setStatus(npL(`Projet « ${title} » créé, mais : ${problems.join(" ; ")}`, `Project “${title}” created, but: ${problems.join("; ")}`), "warn");
++  else setStatus(npL(`Projet « ${title} » créé avec ${folioTitles.length || 1} folio${(folioTitles.length || 1) > 1 ? "s" : ""}.`, `Project “${title}” created with ${folioTitles.length || 1} folio${(folioTitles.length || 1) > 1 ? "s" : ""}.`), "ok");
+ }
+ 
+ // the toolbar "Nouveau projet" button opens the wizard (instead of the
+@@ -4165,10 +4175,10 @@ async function renderCounterparts(container, dev) {
+   const onDist = isDistributionFolio(here);
+   const box = document.createElement("div");
+   box.className = "inspector-field cp-section";
+-  box.innerHTML = `<label>${onDist ? "Sur le schéma multifilaire" : "Sur le schéma de distribution"}</label>`;
++  box.innerHTML = `<label>${onDist ? npL("Sur le schéma multifilaire", "On the wiring schematic") : npL("Sur le schéma de distribution", "On the distribution diagram")}</label>`;
+   const list = r.data || [];
+   if (!list.length) {
+-    box.insertAdjacentHTML("beforeend", `<p class="hint" style="padding:2px 0">Aucun élément « ${esc(dev.reference || "")} » ${onDist ? "sur les folios multifilaires" : "sur le schéma de distribution"}.</p>`);
++    box.insertAdjacentHTML("beforeend", `<p class="hint" style="padding:2px 0">${npL(`Aucun élément « ${esc(dev.reference || "")} » ${onDist ? "sur les folios multifilaires" : "sur le schéma de distribution"}.`, `No element “${esc(dev.reference || "")}” ${onDist ? "on the wiring folios" : "on the distribution diagram"}.`)}</p>`);
+   }
+   for (const o of list) {
+     const f = folios.find((x) => x.id === o.diagram_id);
+@@ -5099,7 +5109,7 @@ async function seSave(asNew, keepOpen) {
+ // ---- "Symboles du projet" (palette) + entry points --------------------------------------
+ 
+ async function placeProjectSymbol(uri) {
+-  const label = prompt("Désignation du nouvel élément (ex. B1) :", "");
++  const label = prompt(npL("Désignation du nouvel élément (ex. B1) :", "Designation of the new element (e.g. B1):"), "");
+   if (label === null) return;
+   const sym = await callTool("get_symbol", { uri });
+   const geo = partsToPrims(sym.ok && sym.data ? sym.data.parts : []);
+@@ -5110,10 +5120,10 @@ async function placeProjectSymbol(uri) {
+ 
+ async function newProjectSymbol() {
+   if (!state.projectId) return;
+-  const name = prompt("Nom du nouveau symbole :", "Nouveau symbole");
++  const name = prompt(npL("Nom du nouveau symbole :", "Name of the new symbol:"), npL("Nouveau symbole", "New symbol"));
+   if (!name) return;
+   const r = await callTool("create_symbol", { name });
+-  if (await handleToolResult(r, `Symbole « ${name} » créé.`)) { renderProjectSymbols(); openSymbolEditor(r.data.uri, { placeAfter: true }); }
++  if (await handleToolResult(r, npL(`Symbole « ${name} » créé.`, `Symbol “${name}” created.`))) { renderProjectSymbols(); openSymbolEditor(r.data.uri, { placeAfter: true }); }
+ }
+ 
+ async function renderProjectSymbols() {
+@@ -5127,20 +5137,20 @@ async function renderProjectSymbols() {
+   }
+   const r = await callTool("list_project_symbols", {});
+   const list = (r.ok && r.data) || [];
+-  box.innerHTML = `<div class="ps-head"><span>Symboles du projet (${list.length})</span><button type="button" id="ps-new" title="Créer un symbole">+ Nouveau symbole</button></div>
++  box.innerHTML = `<div class="ps-head"><span>${npL("Symboles du projet", "Project symbols")} (${list.length})</span><button type="button" id="ps-new" title="${npL("Créer un symbole", "Create a symbol")}">+ ${npL("Nouveau symbole", "New symbol")}</button></div>
+     <div class="ps-list">${list.map((s, i) => `<div class="ps-row" data-i="${i}" title="${esc(s.uri)}">
+       <span class="ps-name">${esc(s.name)}</span><span class="ps-uses">${s.uses ? "×" + s.uses : "—"}</span>
+-      <button type="button" data-act="place" title="Placer sur le folio">＋</button>
+-      <button type="button" data-act="edit" title="Éditer le symbole">✎</button>
+-      <button type="button" data-act="del" title="${s.uses ? "Utilisé : supprimez d'abord les éléments" : "Supprimer le symbole"}" ${s.uses ? "disabled" : ""}>🗑</button></div>`).join("")}</div>`;
++      <button type="button" data-act="place" title="${npL("Placer sur le folio", "Place on the folio")}">＋</button>
++      <button type="button" data-act="edit" title="${npL("Éditer le symbole", "Edit the symbol")}">✎</button>
++      <button type="button" data-act="del" title="${s.uses ? npL("Utilisé : supprimez d'abord les éléments", "In use: delete its elements first") : npL("Supprimer le symbole", "Delete the symbol")}" ${s.uses ? "disabled" : ""}>🗑</button></div>`).join("")}</div>`;
+   box.querySelector("#ps-new").onclick = newProjectSymbol;
+   box.querySelectorAll(".ps-row").forEach((row) => {
+     const s = list[+row.dataset.i];
+     row.querySelector('[data-act="place"]').onclick = () => placeProjectSymbol(s.uri);
+     row.querySelector('[data-act="edit"]').onclick = () => openSymbolEditor(s.uri);
+     row.querySelector('[data-act="del"]').onclick = async () => {
+-      if (!confirm(`Supprimer le symbole « ${s.name} » du projet ?`)) return;
+-      if (await handleToolResult(await callTool("delete_symbol", { uri: s.uri }), "Symbole supprimé.")) renderProjectSymbols();
++      if (!confirm(npL(`Supprimer le symbole « ${s.name} » du projet ?`, `Delete the symbol “${s.name}” from the project?`))) return;
++      if (await handleToolResult(await callTool("delete_symbol", { uri: s.uri }), npL("Symbole supprimé.", "Symbol deleted."))) renderProjectSymbols();
+     };
+   });
+ }
+diff --git a/electra_backend/static/assistant.js b/electra_backend/static/assistant.js
+index d578e4a..8e6da9d 100644
+--- a/electra_backend/static/assistant.js
++++ b/electra_backend/static/assistant.js
+@@ -46,7 +46,7 @@ if (typeof I18N !== "undefined") {
+     "tab.assistant": "etap AI assistant", "tab.assistant.tip": "etap AI assistant: create a project, folios, a schematic",
+     "tb.newproject": "New project", "tb.newproject.tip": "Create an empty EtapX Design project",
+     "ai.new": "New conversation", "ai.send": "Send",
+-    "ai.input.ph": "E.g.: Crée un projet « Pump station » avec deux départs moteurs directs 7,5 kW et une alimentation 24 VDC",
++    "ai.input.ph": "E.g.: Create a “Pump station” project with two 7.5 kW direct-on-line motor feeders and a 24 VDC supply",
+     "ai.welcome": "Hello! Describe the project or circuit you need. I propose the schematic (real symbols from the EtapX Design library, wiring, cross-references); you review it, then apply it. Sizing values are indicative. I answer in the language you write or speak in. (The offline planner understands French and English; Claude or LiteLLM understand any language.)",
+     "ai.working": "The assistant is working…", "ai.proposal": "Proposal to review", "ai.apply": "Apply", "ai.reject": "Reject",
+     "ai.applied": "✔ Applied", "ai.rejected": "✖ Rejected", "ai.rejectedOrNot": "✖ Rejected / not applied",
+@@ -242,7 +242,7 @@ async function aiDecide(p, approve, card) {
+   try {
+     const r = await postJSON(`/assistant/sessions/${ai.session.id}/proposals/${p.command_id}/${approve ? "apply" : "reject"}`, {});
+     if (r.ok) {
+-      aiMarkDecided(card, approve ? `${tr("ai.applied")} (${r.result.revision_id || ""})` : tr("ai.rejected"));
++      aiMarkDecided(card, approve ? tr("ai.applied") + (r.result.revision_id ? ` (${r.result.revision_id})` : "") : tr("ai.rejected"));
+       if (aiHost()) {
+         if (aiHost().afterDecide) await aiHost().afterDecide(p, approve);
+       } else if (approve && p.kind !== "manage") {
+diff --git a/qet_parser/tables.py b/qet_parser/tables.py
+index 5244738..a3a4297 100644
+--- a/qet_parser/tables.py
++++ b/qet_parser/tables.py
+@@ -73,9 +73,15 @@ def bill_of_materials(project: Project, group_by: Optional[list] = None) -> list
+     manufacturer_reference, falling back to designation / symbol type
+     when no part data exists), quantities summed, labels listed.
+     Auxiliary parts 1-4 declared on a device count as their own lines."""
++    from . import distribution, synoptic
++
+     keys = group_by or ["manufacturer", "manufacturer_reference"]
+     groups: dict = {}
++    # the single-line and the synoptics only represent devices drawn on the wiring folios
++    dist = distribution.distribution_diagram_ids(project)
+     for d in project.diagrams:
++        if d.id in dist or synoptic.synoptic_kind(d):
++            continue
+         for dev in d.devices:
+             info = dev.informations
+             if dev.link_type in NON_BOM_LINK_TYPES or is_true(info.get("exclude_from_bom")):
+diff --git a/b/tests/test_project_structure.py b/tests/test_project_structure.py
+new file mode 100644
+index 0000000..824fb1c
+--- /dev/null
++++ b/tests/test_project_structure.py
+@@ -0,0 +1,41 @@
++"""EtapX Manage: a project and its sub-projects proposed by the assistant in one prompt."""
++import pytest
++
++from electra_backend import manage as G
++from electra_backend.assistant.agent import Assistant, tool_definitions
++from electra_backend.errors import ApiError
++from electra_backend.pipeline import CommandPipeline
++from electra_backend.store import Store
++
++PROMPT = ("Create the project “Data Center” (Engineering) with the sub-projects “Data Center – Power” (schematic), "
++          "“Data Center – Cooling” and “Data Center – Security”")
++
++
++def test_structure_is_validated_without_creating_anything():
++    store = Store(":memory:")
++    s = G.validate_structure(store, {"title": "Data Center", "category": "Engineering",
++                                     "sub_projects": [{"title": "Power", "type": "schematic"}, {"title": "Cooling"}]})
++    assert s["structure"]["category"] == "engineering"
++    assert [x["type"] for x in s["structure"]["sub_projects"]] == ["design", "manage"]
++    assert not store.list_projects()
++    for bad in ({"title": ""}, {"title": "A", "sub_projects": [{"title": "B"}, {"title": "b"}]},
++                {"title": "A", "sub_projects": [{"title": "B", "type": "cad"}]}):
++        with pytest.raises(ApiError):
++            G.validate_structure(store, bad)
++
++
++def test_assistant_offline_creates_project_and_sub_projects_in_one_prompt():
++    store = Store(":memory:")
++    a = Assistant(store, CommandPipeline(store))
++    assert "propose_project_structure" in {t["name"] for t in tool_definitions()}
++    sid = a.open_session(None, "u")["id"]
++    out = a.send(sid, PROMPT, module="manage_portfolio")
++    (p,) = out["proposals"]
++    assert p["tool"] == "propose_project_structure" and not store.list_projects()  # a proposal only
++    d = a.decide(sid, p["command_id"], True)
++    assert d["result"]["ok"] and d["project_id"]
++    subs = {s["title"]: s["type"] for s in G.sub_projects(store, d["project_id"])}
++    assert subs == {"Data Center – Power": "design", "Data Center – Cooling": "manage", "Data Center – Security": "manage"}
++    assert G.get_meta(store, d["project_id"])["category"] == "engineering"
++    with pytest.raises(ApiError):
++        a.decide(sid, p["command_id"], True)  # applied once
+diff --git a/tests/test_twin_generation.py b/tests/test_twin_generation.py
+index a2b0a60..857897a 100644
+--- a/tests/test_twin_generation.py
++++ b/tests/test_twin_generation.py
+@@ -341,3 +341,14 @@ def test_http_generate_distribution(twin):
+         assert st in (400, 404)
+     finally:
+         httpd.shutdown()
++
++
++def test_distribution_proposal_shows_its_folio_and_is_not_built_twice(twin):
++    from electra_backend import manufacturing as M
++
++    store, pipeline, pid = twin
++    r = _distribution(pipeline, pid, TG.resolve_distribution(store, pid, {"location": "+TGBT-A"}))
++    assert r["data"]["folios"] and r["data"]["summary_en"].startswith("Distribution diagram")
++    _commit(pipeline, pid, TG.resolve(store, pid, {"location": "+TGBT-A"}))
++    labels = [lab for loc in M.bom(store, pid)["locations"] for line in loc["lines"] for lab in line["labels"]]
++    assert labels.count("Q11") == 1  # the single-line's Q11 is the wiring folio's Q11, built once

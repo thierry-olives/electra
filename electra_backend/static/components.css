@@ -1,0 +1,224 @@
+/* ==================================================================================
+   EtapX components — one vocabulary for every module (DESIGN.md at the repository root).
+
+   Two layers:
+   1. x-* classes: the components new code uses (x-btn, x-field, x-table, x-badge,
+      x-segmented, x-stats, x-empty, x-msg, x-savebar).
+   2. Aliases: the classes the modules already render (ad-btn, mg-btn, tc-btn, mf-btn,
+      eq-btn, lcx-btn, cat-tab, *-table, *-stats...) get the same geometry and states,
+      without touching the modules' code. Selectors start with :root so they outrank the
+      styles a module injects (same rule, one class more); a theme rule written in a
+      module (:root[data-theme=...]) still wins, being as specific and injected later.
+
+   Colours always come from the theme tokens (styles.css): --ink, --ink-soft, --line,
+   --panel, --panel-2, --hover, --field, --accent, --ok/--warn/--error (+ -bg).
+   ================================================================================== */
+:root {
+  --x-radius-sm: 4px;
+  --x-radius: 6px;
+  --x-radius-lg: 8px;
+  --x-h: 32px;
+  --x-h-sm: 26px;
+  --x-font-size: 13px;
+  --x-badge-radius: 10px;
+  --x-focus: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent);
+  --x-shadow-1: 0 1px 2px rgba(0, 0, 0, .05);
+  --x-ease: cubic-bezier(.2, .8, .2, 1);
+  --x-dur: .15s;
+}
+:root[data-theme="copper"] { --x-badge-radius: 4px; }
+
+/* ---- buttons ---------------------------------------------------------------- */
+.x-btn,
+:root #admin-view .ad-btn, :root .eq-btn, :root #manage-view .mg-btn, :root #trace-view .tc-btn, :root .tc-modal .tc-btn,
+:root #manufacturing-view .mf-btn, :root .lcx-btn {
+  /* the button keeps its own display (a module's inline content stays as it is); the size comes from
+     padding + line-height: 6 + 18 + 6 + 2 px of border = 32 px */
+  min-height: var(--x-h); padding: 6px 12px; box-sizing: border-box;
+  border: 1px solid var(--line); border-radius: var(--x-radius); background: var(--panel); color: var(--ink);
+  font: inherit; font-size: var(--x-font-size); font-weight: 600; line-height: 18px; white-space: nowrap; cursor: pointer; text-decoration: none;
+  transition: background-color var(--x-dur) var(--x-ease), border-color var(--x-dur) var(--x-ease), color var(--x-dur) var(--x-ease);
+}
+.x-btn:hover,
+:root #admin-view .ad-btn:hover, :root .eq-btn:hover, :root #manage-view .mg-btn:hover, :root #trace-view .tc-btn:hover,
+:root #manufacturing-view .mf-btn:hover, :root .lcx-btn:hover { background: var(--hover); border-color: var(--btn-hover-line, var(--line)); }
+.x-btn:focus-visible,
+:root #admin-view .ad-btn:focus-visible, :root .eq-btn:focus-visible, :root #manage-view .mg-btn:focus-visible, :root #trace-view .tc-btn:focus-visible,
+:root #manufacturing-view .mf-btn:focus-visible, :root .lcx-btn:focus-visible, :root button.primary:focus-visible, :root .cat-new:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+.x-btn:disabled,
+:root #admin-view .ad-btn:disabled, :root .eq-btn:disabled, :root #manage-view .mg-btn:disabled, :root #trace-view .tc-btn:disabled,
+:root #manufacturing-view .mf-btn:disabled, :root .lcx-btn:disabled { opacity: .5; cursor: not-allowed; }
+.x-btn.sm, :root #manage-view .mg-btn.small, :root .lcx-btn.small, :root #trace-view .tc-btn.tc-small {
+  min-height: var(--x-h-sm); padding: 3px 9px; font-size: 12px; line-height: 18px;
+}
+.x-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+/* primary: one per area, the action the screen is for */
+.x-btn.primary, :root button.primary, :root .cat-new {
+  min-height: var(--x-h); padding: 6px 14px; line-height: 18px; box-sizing: border-box;
+  border: 1px solid var(--accent); border-radius: var(--x-radius); background: var(--accent); color: #fff; font-weight: 600;
+  transition: background-color var(--x-dur) var(--x-ease), border-color var(--x-dur) var(--x-ease);
+}
+.x-btn.primary:hover, :root button.primary:hover:not(:disabled), :root .cat-new:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 86%, #000); border-color: color-mix(in srgb, var(--accent) 86%, #000);
+}
+:root button.primary:disabled, :root .cat-new:disabled { opacity: .55; cursor: not-allowed; }
+.x-btn.danger { color: var(--error); border-color: color-mix(in srgb, var(--error) 45%, var(--line)); background: var(--panel); }
+.x-btn.danger:hover { background: var(--error-bg); }
+.x-btn.ghost { border-color: transparent; background: transparent; }
+
+/* ---- fields -------------------------------------------------------------------- */
+.x-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink-soft); min-width: 0; }
+.x-field :is(input, select, textarea),
+:root :is(.cat-field, .eq-field, .mg-field, .ad-field, .lcx-field) :is(input:not([type=checkbox]):not([type=radio]):not([type=color]), select, textarea),
+:root .cat-dock-body :is(select, input[type=search], input[type=text]) {
+  min-height: var(--x-h); padding: 5px 9px; border: 1px solid var(--line); border-radius: var(--x-radius);
+  background-color: var(--field); color: var(--ink); font: inherit; font-size: var(--x-font-size); box-sizing: border-box;
+  transition: border-color var(--x-dur) var(--x-ease), box-shadow var(--x-dur) var(--x-ease);
+}
+.x-field textarea, :root :is(.cat-field, .eq-field, .mg-field, .ad-field, .lcx-field) textarea { min-height: 64px; resize: vertical; }
+.x-field :is(input, select, textarea):hover,
+:root :is(.cat-field, .eq-field, .mg-field, .ad-field, .lcx-field) :is(input, select, textarea):hover,
+:root .cat-dock-body :is(select, input[type=search], input[type=text]):hover { border-color: var(--btn-hover-line, var(--line)); }
+.x-field :is(input, select, textarea):focus-visible,
+:root :is(.cat-field, .eq-field, .mg-field, .ad-field, .lcx-field) :is(input, select, textarea):focus-visible,
+:root .cat-dock-body :is(select, input[type=search], input[type=text]):focus-visible {
+  outline: none; border-color: var(--accent); box-shadow: var(--x-focus);
+}
+
+/* ---- tables -------------------------------------------------------------------- */
+.x-table-wrap,
+:root #admin-view .ad-table-wrap, :root .eq-table-wrap, :root #manage-view .mg-table-wrap, :root #manufacturing-view .mf-table-wrap, :root #trace-view .tc-table-wrap {
+  border: 1px solid var(--line); border-radius: var(--x-radius-lg); background: var(--panel); box-shadow: var(--x-shadow-1); overflow: auto;
+}
+.x-table, :root #admin-view .ad-table, :root .eq-table, :root #manage-view .mg-table, :root #manufacturing-view .mf-table, :root #trace-view .tc-table, :root .bom-table {
+  font-variant-numeric: tabular-nums; border-collapse: collapse;
+}
+.x-table th,
+:root #admin-view .ad-table th, :root .eq-table th, :root #manage-view .mg-table th, :root #manufacturing-view .mf-table th, :root #trace-view .tc-table th, :root .bom-table th {
+  font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-soft); background: var(--panel-2);
+  border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap;
+}
+.x-table td,
+:root #admin-view .ad-table td, :root .eq-table td, :root #manufacturing-view .mf-table td, :root #trace-view .tc-table td, :root .bom-table td {
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+.x-table tbody tr:last-child td,
+:root #admin-view .ad-table tbody tr:last-child td, :root .eq-table tbody tr:last-child td, :root #manufacturing-view .mf-table tbody tr:last-child td,
+:root #trace-view .tc-table tbody tr:last-child td { border-bottom: none; }
+.x-table tbody tr:hover,
+:root .eq-table tbody tr:hover, :root #manufacturing-view .mf-table tbody tr:hover, :root #trace-view .tc-table tbody tr:hover {
+  background: color-mix(in srgb, var(--hover) 60%, transparent);
+}
+.x-table .num { text-align: right; }
+
+/* ---- segmented control (tabs of the side docks) ----------------------------------- */
+.x-segmented, :root .cat-tabs { background: var(--hover); border-color: var(--line); border-radius: var(--x-radius-lg); padding: 2px; }
+.x-segmented > button, :root .cat-tabs .cat-tab { border-radius: var(--x-radius); color: var(--ink-soft); font-weight: 500;
+  transition: background-color var(--x-dur) var(--x-ease), color var(--x-dur) var(--x-ease), box-shadow var(--x-dur) var(--x-ease); }
+.x-segmented > button:hover, :root .cat-tabs .cat-tab:hover { color: var(--ink); }
+.x-segmented > button.on, :root .cat-tabs .cat-tab.on {
+  background: var(--panel); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0, 0, 0, .06);
+}
+:root .cat-tabs .cat-tab.on em { color: var(--accent); opacity: 1; font-weight: 600; }
+.x-segmented > button:focus-visible, :root .cat-tabs .cat-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* ---- stats: one instrument strip, not a row of cards --------------------------------- */
+.x-stats, :root #manufacturing-view .mf-stats, :root #trace-view .tc-stats {
+  display: flex; flex-wrap: wrap; gap: 0; border: 1px solid var(--line); border-radius: var(--x-radius-lg); background: var(--panel);
+  overflow: hidden; box-shadow: var(--x-shadow-1);
+}
+.x-stats > *, :root #manufacturing-view .mf-tile, :root #trace-view .tc-tile {
+  flex: 1 1 140px; border: none; border-radius: 0; background: transparent; padding: 10px 16px; border-right: 1px solid var(--line); margin: 0;
+}
+.x-stats > *:last-child, :root #manufacturing-view .mf-tile:last-child, :root #trace-view .tc-tile:last-child { border-right: none; }
+.x-stats strong, :root #manufacturing-view .mf-tile strong, :root #trace-view .tc-tile strong { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* ---- badges and chips --------------------------------------------------------------- */
+.x-badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; font-size: 11.5px; font-weight: 600; line-height: 1.5;
+  border: 1px solid transparent; border-radius: var(--x-badge-radius); background: var(--hover); color: var(--ink); white-space: nowrap; }
+.x-badge.ok { background: var(--ok-bg); color: var(--ok); }
+.x-badge.warn { background: var(--warn-bg); color: var(--warn); }
+.x-badge.err { background: var(--error-bg); color: var(--error); }
+.x-badge.accent { background: var(--accent-soft); color: var(--accent); }
+:root .cat-badge, :root .cat-chip, :root #manage-view .mg-chip, :root .lcx-chip { border-radius: var(--x-badge-radius); }
+
+/* ---- messages, empty states, save bar -------------------------------------------------- */
+.x-msg, :root .cat-msg, :root #manage-view .mg-msg { border-radius: var(--x-radius); padding: 8px 12px; font-size: 12.5px; }
+.x-msg.ok { background: var(--ok-bg); color: var(--ok); }
+.x-msg.warn { background: var(--warn-bg); color: var(--warn); }
+.x-msg.err { background: var(--error-bg); color: var(--error); }
+.x-msg.info { background: var(--hover); color: var(--ink); }
+.x-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 28px 16px; text-align: center; color: var(--ink-soft);
+  border: 1px dashed var(--line); border-radius: var(--x-radius-lg); }
+.x-empty strong { color: var(--ink); font-size: 14px; }
+.x-savebar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: var(--panel);
+  box-shadow: 0 -1px 0 var(--line), 0 -6px 14px rgba(0, 0, 0, .06); z-index: 2; }
+.x-savebar > :first-child { font-size: 12px; font-weight: 600; color: var(--warn); }
+.x-savebar > .x-spacer { flex: 1; }
+
+/* ---- theme "Cuivre": the selected row is a 1px conductor, not a thick bar --------------- */
+:root[data-theme="copper"] #manage-view #mg-table .mg-row.current > td:first-child,
+:root[data-theme="copper"] #manage-view .mg-row.current { box-shadow: inset 1px 0 0 var(--accent); }
+:root[data-theme="copper"] #manage-view .mg-row.current, :root[data-theme="copper"] #manage-view .mg-row.current > td { background: var(--accent-soft); }
+:root[data-theme="copper"] #manage-view #mg-table tr.mg-row.current > td:first-child:not([colspan]),
+:root[data-theme="copper"] #manage-view #mg-table tr.mg-row.current > td.c-open { background: var(--accent-soft); }
+:root[data-theme="copper"] #manufacturing-view tr.mf-leaving td:first-child { box-shadow: inset 1px 0 0 var(--accent); }
+:root[data-theme="copper"] .cat-tabs .cat-tab.on em { color: var(--accent-ink); }
+
+@media (prefers-reduced-motion: reduce) {
+  .x-btn, .x-segmented > button, .x-field :is(input, select, textarea) { transition: none; }
+}
+
+/* ---- select (xselect.js): the project pickers, drawn with the theme instead of the OS list ---- */
+.x-select-native { position: absolute !important; width: 1px !important; height: 1px !important; opacity: 0 !important; pointer-events: none !important; overflow: hidden; }
+.x-select {
+  display: flex; align-items: center; gap: 7px; width: 100%; min-height: var(--x-h); padding: 5px 8px 5px 10px; box-sizing: border-box;
+  border: 1px solid var(--line); border-radius: var(--x-radius); background: var(--field); color: var(--ink); font: inherit; font-size: var(--x-font-size);
+  text-align: left; cursor: pointer; transition: border-color var(--x-dur) var(--x-ease), box-shadow var(--x-dur) var(--x-ease);
+}
+.x-select[hidden] { display: none; }
+.x-select:hover { border-color: var(--btn-hover-line, var(--line)); }
+.x-select:focus-visible, .x-select.open { outline: none; border-color: var(--accent); box-shadow: var(--x-focus); }
+.x-select:disabled { opacity: .55; cursor: not-allowed; }
+.x-select-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.x-select-tail { flex: none; font-size: 11px; color: var(--ink-soft); white-space: nowrap; }
+.x-select-chev { flex: none; width: 14px; height: 14px; fill: none; stroke: var(--ink-soft); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.x-select-ico { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; }
+.x-select-ico svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.x-select-ico.item { color: var(--accent); }
+.x-select-ico.group { color: var(--ink-soft); }
+.x-select-pop {
+  position: fixed; z-index: 1000; display: flex; flex-direction: column; max-width: calc(100vw - 16px); padding: 4px;
+  border: 1px solid var(--line); border-radius: var(--x-radius-lg); background: var(--panel); color: var(--ink);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .18), 0 1px 3px rgba(0, 0, 0, .1); font-size: var(--x-font-size); overscroll-behavior: contain;
+}
+.x-select-filter { margin: 2px 2px 6px; min-height: 30px; padding: 5px 9px; border: 1px solid var(--line); border-radius: var(--x-radius); background: var(--field); color: var(--ink); font: inherit; }
+.x-select-filter:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--x-focus); }
+.x-select-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; min-height: 0; outline: none; }
+.x-select-head { padding: 8px 8px 4px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-soft); }
+.x-select-opt { display: flex; align-items: center; gap: 7px; padding: 6px 8px 6px calc(8px + var(--d, 0) * 16px); border-radius: var(--x-radius-sm); cursor: pointer; white-space: nowrap; }
+.x-select-opt.group .x-select-text { color: var(--ink-soft); }
+.x-select-opt.act { background: var(--hover); }
+.x-select-opt.on { background: var(--accent-soft); font-weight: 600; }
+.x-select-opt.on .x-select-text { color: var(--ink); }
+.x-select-opt.off { opacity: .5; cursor: not-allowed; }
+.x-select-empty { padding: 10px; color: var(--ink-soft); text-align: center; }
+:root[data-theme="copper"] .x-select-opt.on { box-shadow: inset 1px 0 0 var(--accent); }
+/* the tree folds: twisty per project with sub-projects, "fold all / unfold all", count of hidden rows */
+.x-select-bar { display: flex; align-items: center; gap: 4px; }
+.x-select-bar .x-select-filter { flex: 1; min-width: 0; }
+.x-select-bar:not(:has(.x-select-filter)):has(.x-select-folds[hidden]) { display: none; }
+.x-select-folds { display: inline-flex; gap: 2px; margin: 2px 2px 6px auto; }
+.x-select-folds[hidden] { display: none; }
+.x-select-fa { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 1px solid transparent; border-radius: var(--x-radius-sm); background: none; color: var(--ink-soft); cursor: pointer; }
+.x-select-fa:hover { background: var(--hover); color: var(--ink); border-color: var(--line); }
+.x-select-fa svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.x-select-tw { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; margin: -2px -3px -2px -4px; border-radius: var(--x-radius-sm); color: var(--ink-soft); cursor: pointer; }
+.x-select-tw.none { cursor: default; }
+.x-select-tw:not(.none):hover { background: var(--hover); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
+.x-select-tw svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform var(--x-dur, .12s) var(--x-ease, ease); }
+.x-select-tw.open svg { transform: rotate(90deg); }
+.x-select-n { flex: none; padding: 0 6px; border-radius: 999px; background: var(--hover); color: var(--ink-soft); font-size: 10.5px; font-weight: 600; line-height: 17px; }
+@media (prefers-reduced-motion: reduce) { .x-select-tw svg { transition: none; } }

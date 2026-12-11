@@ -1,0 +1,719 @@
+diff --git a/electra_backend/api.py b/electra_backend/api.py
+index 0ffb253..dbfe3df 100644
+--- a/electra_backend/api.py
++++ b/electra_backend/api.py
+@@ -167,7 +167,7 @@ _PARTS_RE = re.compile(r"^/parts(?:/(classes|import|labels|harvest|qet-collectio
+ _MANAGE_RE = re.compile(r"^/manage/(?:projects(?:/([^/]+)(?:/(meta|items|files))?)?|items/(mi_[0-9a-f]{12})|files/(pf_[0-9a-f]{12})|dashboard)$")
+ _INSIGHT_RE = re.compile(r"^/insight/models/(m3d_[0-9a-f]{12})(/glb)?$")
+ _WAREHOUSE_RE = re.compile(r"^/warehouse/projects/([^/]+)/(?:locations(?:/(create|update|delete_many|delete))?|(identify)(?:/(apply))?"
+-                           r"|(generate)(?:/(plan))?)$")
++                           r"|(generate)(?:/(plan|distribution))?)$")
+ _MANUFACTURING_RE = re.compile(r"^/manufacturing/(?:projects/([^/]+)/(overview|bom|wiring|labels|orders|settings|export)|orders/(mo_[0-9a-f]{12}))$")
+ _LIBRARY_PREVIEW_RE = re.compile(r"^/library/functions/([^/]+)/preview$")
+ _SESSION_RE = re.compile(r"^/assistant/sessions/([^/]+)$")
+@@ -602,6 +602,13 @@ def make_handler(pipeline: CommandPipeline, store: Store, assistant=None):
+                     if method != "POST":
+                         return self._send_json(405, {"ok": False, "errors": [{"code": "METHOD_NOT_ALLOWED", "message": "POST"}]})
+                     body = self._read_json_body()
++                    if m.group(6) == "distribution":  # single-line of a switchboard, read from the twin
++                        spec = TG.resolve_distribution(store, pid, body)
++                        r = pipeline.execute(pid, "generate_distribution", spec,
++                                             actor={"kind": "user", "session_id": None, "on_behalf_of_user": body.get("user"),
++                                                    "module": "warehouse"},
++                                             intent_text=body.get("intent") or "Générer le schéma de distribution depuis le jumeau numérique")
++                        return self._send_json(200 if r.get("ok") else 400, r)
+                     if m.group(6):
+                         return self._send_json(200, {"ok": True, **TG.plan(store, pid, body.get("location"), body.get("codes"),
+                                                                            body.get("overrides"))})
+diff --git a/electra_backend/assistant/agent.py b/electra_backend/assistant/agent.py
+index bb73a86..907e812 100644
+--- a/electra_backend/assistant/agent.py
++++ b/electra_backend/assistant/agent.py
+@@ -155,6 +155,19 @@ def tool_definitions() -> list:
+                  "code": {"type": "string"}, "label": {"type": "string"},
+                  "description": {"type": "string"}, "changes": {"type": "object"}, "reassign_to": {"type": "object"}},
+                  "required": ["op"]}}}, "required": ["actions"]}},
++        {"name": "generate_distribution_from_twin",
++         "description": "Draw the distribution diagram (single-line) of a switchboard location of the twin, e.g. "
++                        "'+TGBT-A': its feeders are the feeder functions located in it, with the designations of their 3D "
++                        "objects (Q11...), its source the transformer function of the same path. Use it BEFORE "
++                        "generate_from_functions: the wiring schematics then reuse the same designations. overrides "
++                        "(texts shown on the diagram): rating of the feeders ('250 A'), source_rating ('1600 kVA'), "
++                        "incomer (designation), incomer_rating. One proposal, applied by the person. [needs human approval]",
++         "input_schema": {"type": "object", "properties": {
++             "location": {"type": "string", "description": "Location code (+TGBT-A) or its name"},
++             "overrides": {"type": "object", "properties": {
++                 "rating": {"type": "string"}, "source_rating": {"type": "string"},
++                 "incomer": {"type": "string"}, "incomer_rating": {"type": "string"}}}},
++             "required": ["location"]}},
+         {"name": "identify_scene_functions",
+          "description": "Identify functions (=) and locations (+) from the objects of the project's 3D scene (.glb), "
+                         "with deterministic rules on the object names and tree (nothing is written). Each item: key, kind, "
+@@ -291,6 +304,11 @@ class ToolExecutor:
+             if r.get("ok"):  # keep it short for the model
+                 r["data"] = {"history": [_history_row(h) for h in r["data"]["history"][:30]]}
+             return r
++        if name == "generate_distribution_from_twin":
++            from .. import twin_generation as TG
++
++            # the switchboard's single-line read from the twin -> the pipeline tool generate_distribution
++            name, params = "generate_distribution", TG.resolve_distribution(self.store, pid, params)
+         if name not in catalog.TOOLS:
+             return _err("VALIDATION_ERROR", f"unknown tool: {name}")
+ 
+@@ -985,7 +1003,9 @@ class Assistant:
+                      "localisations à partir de la scène 3D : identify_scene_functions, puis propose_location_changes "
+                      "avec {op: 'identify', keys}. Pour dessiner les schémas des fonctions identifiées (« génère les schémas de "
+                      "+TGBT-A ») : generate_from_functions {location} ou {codes} — une seule proposition, validée par la "
+-                     "personne ; les fonctions sans fonction de référence ou sans schéma sont signalées. La scène 3D est celle associée au "
++                     "personne. Le schéma de distribution (unifilaire) d'un tableau se dessine AVANT, depuis le jumeau : "
++                     "generate_distribution_from_twin {location} ; les schémas de câblage reprennent ses désignations "
++                     "(Q11 sur l'unifilaire = Q11 sur le folio de câblage). Les fonctions sans fonction de référence ou sans schéma sont signalées. La scène 3D est celle associée au "
+                      "projet : ne demande pas de fichier GLB. Ne mentionne jamais le nom d'un autre logiciel.")
+         if module == "manufacturing":
+             where = (" La personne est dans EtapX Manufacturing, qui prépare la fabrication des armoires de ce projet : "
+diff --git a/electra_backend/assistant/offline.py b/electra_backend/assistant/offline.py
+index 359ffff..3ad75a1 100644
+--- a/electra_backend/assistant/offline.py
++++ b/electra_backend/assistant/offline.py
+@@ -361,6 +361,9 @@ class OfflinePlanner:
+             gen = self._generate_from_twin(raw, t, execute)
+             if gen is not None:
+                 return gen
++        if re.search(r"\b(gener\w*|dessin\w*|tracer?|produi\w*|cree[rz]?|draw\w*|generat\w*|create)\b", t) \
++                and re.search(r"\b(distribution|unifilaire|single.line)\b", t) and re.search(r"(?<![\w=+])\+[A-Za-z0-9]", raw):
++            return self._distribution_from_twin(raw, t, execute)
+         if re.search(r"\b(identifi\w*|detect\w*|reconnai\w*|trouve\w*|identify\w*|find)\b", t) \
+                 and re.search(r"\b(3d|scene|glb|maquette)\b", t):
+             return self._identify_scene(execute)
+@@ -461,6 +464,34 @@ class OfflinePlanner:
+                      "Vérifiez la proposition puis cliquez sur Appliquer (rien n'est modifié avant).")
+         return "\n".join(l for l in lines if l)
+ 
++    def _distribution_from_twin(self, raw, t, execute):
++        """« Génère le schéma de distribution de +TGBT-A » -> generate_distribution_from_twin: source,
++        incomer and feeders read from the twin; the wiring schematics then reuse its designations."""
++        E = self.en
++        loc = re.findall(r"(?<![\w=+])\+[A-Za-z0-9][\w.\-]*", raw)[0]
++        ov = {}
++        m = re.search(r"(\d{2,5})\s*kva\b", t)
++        if m:
++            ov["source_rating"] = f"{m.group(1)} kVA"
++        m = re.search(r"(\d{1,4})\s*a\b", t)
++        if m:
++            ov["rating"] = f"{m.group(1)} A"
++        params = {"location": loc}
++        if ov:
++            params["overrides"] = ov
++        r = execute("generate_distribution_from_twin", params)
++        if not r.get("ok"):
++            return self._fail(r)
++        d = r.get("data") or {}
++        lines = [d.get("summary_en" if E else "summary") or
++                 (f"Distribution diagram of {loc} proposed from the twin." if E else
++                  f"Schéma de distribution de {loc} proposé depuis le jumeau numérique.")]
++        lines.append("The wiring schematics will reuse its designations (Q11 on the single-line = Q11 on the wiring folio)."
++                     if E else "Les schémas de câblage reprendront ses désignations (Q11 sur l'unifilaire = Q11 sur le folio de câblage).")
++        lines.append("Review the proposal and click Apply (nothing is changed before)." if E else
++                     "Vérifiez la proposition puis cliquez sur Appliquer (rien n'est modifié avant).")
++        return "\n".join(l for l in lines if l)
++
+     def _find_location(self, d, kind, code):
+         rows = d["functions"] if kind == "plant" else d["locations"]
+         hits = [x for x in rows if x["code"] == code]
+diff --git a/electra_backend/docs/en/04c-data-warehouse.md b/electra_backend/docs/en/04c-data-warehouse.md
+index 1003237..a9fd276 100644
+--- a/electra_backend/docs/en/04c-data-warehouse.md
++++ b/electra_backend/docs/en/04c-data-warehouse.md
+@@ -125,6 +125,19 @@ What you get:
+ 
+ Not drawn, with the reason: functions already drawn, **project-specific** functions (pick a reference function first) and those whose reference function has no schematic yet. Ratings, cross-sections and powers are default or indicative values, **to be checked**; you can give them in the request ("250 A feeders, 95 mm² cross-section").
+ 
++## Generate the distribution diagram from the twin
++
++Draw a switchboard's distribution diagram (single-line) **before** its wiring schematics. Ask the assistant "Generate the distribution diagram of +TGBT-A". You can add ratings: "Generate the distribution diagram of +TGBT-A, 1600 kVA, 250 A feeders".
++
++The diagram is read from the twin:
++
++- the **feeders** are the location's feeder functions (circuit-breaker, fuse or RCD feeders), with the designations of the 3D objects (Q11, Q12…);
++- the **source** is the transformer of the same path ("Transformateur T1 (voie A)" for +TGBT-A).
++
++It is one proposal, applied only when you click **Apply**. A diagram holds at most 24 feeders.
++
++**Shared designations.** The wiring schematics generated afterwards reuse the distribution diagram's designations: Q11 on the single-line is Q11 on the wiring folio, the same device. The DRC checks that both agree (designation, manufacturer, reference, description).
++
+ ## Functional tree
+ 
+ The **Tree** tab shows the project according to IEC 81346: **Function (=)** → **Location (+)** → devices. It is read-only.
+diff --git a/electra_backend/docs/fr/04c-entrepot-donnees.md b/electra_backend/docs/fr/04c-entrepot-donnees.md
+index ae982b6..c6a3fed 100644
+--- a/electra_backend/docs/fr/04c-entrepot-donnees.md
++++ b/electra_backend/docs/fr/04c-entrepot-donnees.md
+@@ -125,6 +125,19 @@ Ce qui est produit :
+ 
+ Ne sont pas dessinées, avec la raison : les fonctions déjà dessinées, les fonctions **spécifiques au projet** (choisissez d'abord une fonction de référence) et celles dont la fonction de référence n'a pas encore de schéma. Calibres, sections et puissances sont des valeurs par défaut ou indicatives, **à vérifier** ; vous pouvez les préciser dans la demande (« départs 250 A, section 95 mm² »).
+ 
++## Générer le schéma de distribution depuis le jumeau
++
++Dessinez le schéma de distribution (unifilaire) d'un tableau **avant** ses schémas de câblage. Demandez à l'assistant « Génère le schéma de distribution de +TGBT-A ». Vous pouvez préciser les calibres : « Génère le schéma de distribution de +TGBT-A, 1600 kVA, départs 250 A ».
++
++Le schéma est lu dans le jumeau :
++
++- les **départs** sont les fonctions de départ de la localisation (départs par disjoncteur, fusible ou différentiel), avec les désignations des objets 3D (Q11, Q12…) ;
++- la **source** est le transformateur de la même voie (« Transformateur T1 (voie A) » pour +TGBT-A).
++
++C'est une seule proposition, appliquée seulement quand vous cliquez sur **Appliquer**. Un schéma compte au plus 24 départs.
++
++**Désignations communes.** Les schémas de câblage générés ensuite reprennent les désignations du schéma de distribution : Q11 sur l'unifilaire est Q11 sur le folio de câblage, le même appareil. Le DRC vérifie que les deux concordent (désignation, fabricant, référence, description).
++
+ ## Arbre fonctionnel
+ 
+ L'onglet **Arbre** présente le projet selon l'IEC 81346 : **Fonction (=)** → **Localisation (+)** → appareils. Il est en lecture seule.
+diff --git a/electra_backend/scene_identify.py b/electra_backend/scene_identify.py
+index c04f0c5..638ef82 100644
+--- a/electra_backend/scene_identify.py
++++ b/electra_backend/scene_identify.py
+@@ -191,6 +191,51 @@ def _slug(name: str, n=24) -> str:
+ # -> "Electrical room 2"), and the original name in parentheses when other words would be lost.
+ LANGS = ("fr", "en", "de", "es", "it", "ja", "zh")
+ LOCATION_TYPES = [
++    # specific places first (a data centre, a utility building): the first type found wins
++    ({"fr": ["batiment data center", "batiment datacenter"], "en": ["data center building", "data centre building"]},
++     {"fr": "Bâtiment data center", "en": "Data center building", "de": "Rechenzentrumsgebäude",
++      "es": "Edificio del centro de datos", "it": "Edificio data center", "ja": "データセンター棟", "zh": "数据中心大楼"}),
++    ({"fr": ["salle informatique", "salle serveurs", "salle des serveurs"], "en": ["data hall", "server room", "it room"],
++      "de": ["serverraum"], "es": ["sala de servidores"], "it": ["sala server"]},
++     {"fr": "Salle informatique", "en": "Data hall", "de": "Serverraum", "es": "Sala de servidores", "it": "Sala server",
++      "ja": "サーバールーム", "zh": "机房"}),
++    ({"fr": ["zone baies", "rangee de baies", "rangee"], "en": ["rack row", "rack area"], "de": ["rackreihe"],
++      "es": ["fila de racks"], "it": ["fila di rack"]},
++     {"fr": "Rangée de baies", "en": "Rack row", "de": "Rackreihe", "es": "Fila de racks", "it": "Fila di rack",
++      "ja": "ラック列", "zh": "机柜列"}),
++    ({"fr": ["zone ge exterieure", "zone ge", "zone groupes electrogenes", "zone groupe electrogene"],
++      "en": ["generator yard", "generator area"]},
++     {"fr": "Zone groupes électrogènes", "en": "Generator yard", "de": "Aggregatebereich",
++      "es": "Zona de grupos electrógenos", "it": "Area gruppi elettrogeni", "ja": "発電機エリア", "zh": "发电机区域"}),
++    ({"fr": ["local technique froid", "local froid", "salle des groupes froid"], "en": ["cooling plant room", "chiller room"],
++      "de": ["kaltezentrale", "kaeltezentrale"], "es": ["sala de enfriadoras"], "it": ["centrale frigorifera"]},
++     {"fr": "Local technique froid", "en": "Cooling plant room", "de": "Kältezentrale", "es": "Sala de enfriadoras",
++      "it": "Centrale frigorifera", "ja": "冷凍機室", "zh": "冷冻站"}),
++    ({"fr": ["local surete et services", "local surete"], "en": ["security and services room", "security room"]},
++     {"fr": "Local sûreté et services", "en": "Security and services room", "de": "Sicherheits- und Technikraum",
++      "es": "Sala de seguridad y servicios", "it": "Locale sicurezza e servizi", "ja": "防災・設備室", "zh": "安防及设备间"}),
++    ({"fr": ["local hta", "poste hta"], "en": ["mv room", "mv substation"]},
++     {"fr": "Local HTA", "en": "MV room", "de": "Mittelspannungsraum", "es": "Sala de media tensión",
++      "it": "Locale media tensione", "ja": "高圧室", "zh": "中压室"}),
++    ({"fr": ["cellule hta"], "en": ["mv cubicle"]},
++     {"fr": "Cellule HTA", "en": "MV cubicle", "de": "Mittelspannungsfeld", "es": "Celda de media tensión",
++      "it": "Cella media tensione", "ja": "高圧キュービクル", "zh": "中压开关柜"}),
++    ({"fr": ["td services generaux", "tableau services generaux"], "en": ["general services board"]},
++     {"fr": "TD services généraux", "en": "General services board", "de": "Unterverteilung Allgemeinbereich",
++      "es": "Cuadro de servicios generales", "it": "Quadro servizi generali", "ja": "共用分電盤", "zh": "公共服务配电箱"}),
++    ({"fr": ["td eclairage de secours", "tableau eclairage de secours"], "en": ["emergency lighting board"]},
++     {"fr": "TD éclairage de secours", "en": "Emergency lighting board", "de": "Sicherheitsbeleuchtungsverteiler",
++      "es": "Cuadro de alumbrado de emergencia", "it": "Quadro illuminazione di emergenza", "ja": "非常照明分電盤",
++      "zh": "应急照明配电箱"}),
++    ({"fr": ["td critique", "tableau critique"], "en": ["critical distribution board", "critical board"]},
++     {"fr": "TD critique", "en": "Critical distribution board", "de": "Verteilung kritische Lasten", "es": "Cuadro crítico",
++      "it": "Quadro carichi critici", "ja": "重要負荷分電盤", "zh": "关键负载配电箱"}),
++    ({"fr": ["td froid", "tableau froid"], "en": ["cooling distribution board", "cooling board"]},
++     {"fr": "TD froid", "en": "Cooling distribution board", "de": "Verteilung Kälte", "es": "Cuadro de refrigeración",
++      "it": "Quadro raffreddamento", "ja": "冷却設備分電盤", "zh": "制冷配电箱"}),
++    ({"fr": ["armoire pdu"], "en": ["pdu cabinet"], "de": ["pdu schrank"]},
++     {"fr": "Armoire PDU", "en": "PDU cabinet", "de": "PDU-Schrank", "es": "Armario PDU", "it": "Armadio PDU",
++      "ja": "PDU盤", "zh": "PDU柜"}),
+     ({"fr": ["tgbt", "tableau general basse tension"], "en": ["main lv switchboard", "main switchboard", "msb"],
+       "de": ["nshv", "niederspannungshauptverteilung"], "es": ["cuadro general"], "it": ["quadro generale"]},
+      {"fr": "TGBT", "en": "Main LV switchboard", "de": "NSHV", "es": "Cuadro general BT", "it": "Quadro generale BT",
+@@ -285,13 +330,15 @@ def location_label(name: str, lang: str = "fr") -> dict:
+         if hit:
+             break
+     tokens = orig.split()
+-    acronym = len(tokens) == 1 and bool(_ACRONYM_RE.match(tokens[0]))
++    # an acronym (+ identifiers) is the code in every language: "TGBT A" -> +TGBT-A, label "Main LV switchboard A"
++    acronym = bool(tokens) and bool(_ACRONYM_RE.match(tokens[0])) and all(
++        any(ch.isdigit() for ch in tk) or (len(tk) <= 3 and tk.isupper()) or len(_ascii(tk)) == 1 for tk in tokens[1:])
+     if not hit:
+-        return {"label": orig, "code_base": tokens[0] if acronym else _slug(orig), "translated": False}
++        return {"label": orig, "code_base": _slug(orig) if acronym else _slug(orig), "translated": False}
+     words, names, kw = hit
+     native = any(re.search(r"\b" + re.escape(k) + r"\b", text) for k in words.get(lang, []))
+     if native or names[lang] == orig:
+-        return {"label": orig, "code_base": tokens[0] if acronym else _slug(orig), "translated": False}
++        return {"label": orig, "code_base": _slug(orig) if acronym else _slug(orig), "translated": False}
+     kw_words = set(kw.split())
+     ids, lost = [], []
+     for tk in tokens:
+@@ -306,10 +353,152 @@ def location_label(name: str, lang: str = "fr") -> dict:
+     if lost:
+         label += f" ({orig})"
+     base_lang = lang if lang in ("fr", "en", "de", "es", "it") else "en"
+-    code_base = tokens[0] if acronym else _slug(" ".join([names[base_lang]] + ids))
++    # a translated name is longer than a native one ("Critical distribution board A"): not cut at 24
++    code_base = _slug(orig) if acronym else _slug(" ".join([names[base_lang]] + ids), 40)
+     return {"label": label[:200], "code_base": code_base, "translated": True}
+ 
+ 
++# ---- project-specific function names in the language of the person ------------------------------
++# A function matched to a reference function takes the reference's name (fr / en). A project-specific
++# one is named after its 3D object, which is written in the model's own language: its label is given in
++# the interface language like the locations (location_label): the name of the kind of function in that
++# language + the identifiers of the object name ("Pompe eau glacée P2 (voie B)" -> "Chilled water pump
++# P2 (path B)"), and the original name in parentheses when other words would be lost.
++FUNCTION_SUBTYPES = [  # specific kinds first: (keywords, ascii lower case, any language), names
++    (["pompe eau glacee", "pompe d eau glacee", "pompe eau froide", "chilled water pump", "chw pump"],
++     {"fr": "Pompe eau glacée", "en": "Chilled water pump", "de": "Kaltwasserpumpe", "es": "Bomba de agua helada",
++      "it": "Pompa acqua refrigerata", "ja": "冷水ポンプ", "zh": "冷冻水泵"}),
++    (["arrivee reseau hta", "arrivee hta", "livraison hta", "poste de livraison", "raccordement hta", "mv incomer",
++      "mv utility incomer", "mv supply", "utility mv supply"],
++     {"fr": "Arrivée réseau HTA", "en": "MV utility incomer", "de": "Mittelspannungseinspeisung",
++      "es": "Acometida de media tensión", "it": "Arrivo media tensione", "ja": "高圧受電", "zh": "中压进线"}),
++    (["controle d acces", "controle acces", "access control", "lecteur de badges", "badgeuse"],
++     {"fr": "Contrôle d'accès", "en": "Access control", "de": "Zutrittskontrolle", "es": "Control de acceso",
++      "it": "Controllo accessi", "ja": "入退室管理", "zh": "门禁系统"}),
++    (["automate de supervision", "supervision gtb", "gtb", "gtc", "bms controller", "building management"],
++     {"fr": "Automate de supervision GTB", "en": "BMS controller", "de": "GLT-Steuerung", "es": "Controlador BMS",
++      "it": "Controllore BMS", "ja": "BMSコントローラ", "zh": "楼宇管理控制器"}),
++]
++FUNCTION_NAMES = {  # rule mnemonic (FUNCTION_RULES) -> name of the kind of function per language
++    "PU": {"fr": "Pompe", "en": "Pump", "de": "Pumpe", "es": "Bomba", "it": "Pompa", "ja": "ポンプ", "zh": "泵"},
++    "HVAC": {"fr": "Groupe CVC", "en": "HVAC unit", "de": "Klimagerät", "es": "Unidad HVAC", "it": "Unità HVAC",
++             "ja": "空調機", "zh": "空调机组"},
++    "VFD": {"fr": "Variateur", "en": "Variable-frequency drive", "de": "Frequenzumrichter", "es": "Variador",
++            "it": "Inverter", "ja": "インバータ", "zh": "变频器"},
++    "SS": {"fr": "Démarreur progressif", "en": "Soft starter", "de": "Sanftanlasser", "es": "Arrancador suave",
++           "it": "Avviatore statico", "ja": "ソフトスタータ", "zh": "软启动器"},
++    "CV": {"fr": "Convoyeur", "en": "Conveyor", "de": "Förderband", "es": "Transportador", "it": "Trasportatore",
++           "ja": "コンベヤ", "zh": "输送机"},
++    "FAN": {"fr": "Ventilateur", "en": "Fan", "de": "Lüfter", "es": "Ventilador", "it": "Ventilatore", "ja": "ファン", "zh": "风机"},
++    "CMP": {"fr": "Compresseur", "en": "Compressor", "de": "Kompressor", "es": "Compresor", "it": "Compressore",
++            "ja": "コンプレッサ", "zh": "压缩机"},
++    "MIX": {"fr": "Agitateur", "en": "Mixer", "de": "Rührwerk", "es": "Agitador", "it": "Agitatore", "ja": "撹拌機", "zh": "搅拌机"},
++    "LIFT": {"fr": "Levage", "en": "Lifting equipment", "de": "Hebezeug", "es": "Elevación", "it": "Sollevamento",
++             "ja": "昇降機", "zh": "起重设备"},
++    "MOT": {"fr": "Moteur", "en": "Motor", "de": "Motor", "es": "Motor", "it": "Motore", "ja": "モータ", "zh": "电机"},
++    "EL": {"fr": "Éclairage de sécurité", "en": "Emergency lighting", "de": "Sicherheitsbeleuchtung",
++           "es": "Alumbrado de emergencia", "it": "Illuminazione di emergenza", "ja": "非常照明", "zh": "应急照明"},
++    "LC": {"fr": "Barrière immatérielle", "en": "Light curtain", "de": "Lichtvorhang", "es": "Cortina de luz",
++           "it": "Barriera fotoelettrica", "ja": "ライトカーテン", "zh": "光幕"},
++    "SL": {"fr": "Colonne lumineuse", "en": "Stack light", "de": "Signalsäule", "es": "Columna luminosa",
++           "it": "Colonna luminosa", "ja": "積層表示灯", "zh": "信号灯柱"},
++    "LT": {"fr": "Éclairage", "en": "Lighting", "de": "Beleuchtung", "es": "Alumbrado", "it": "Illuminazione",
++           "ja": "照明", "zh": "照明"},
++    "EV": {"fr": "Borne de recharge", "en": "EV charging point", "de": "Ladestation", "es": "Punto de recarga",
++           "it": "Punto di ricarica", "ja": "EV充電器", "zh": "充电桩"},
++    "SOC": {"fr": "Prises de courant", "en": "Socket outlets", "de": "Steckdosen", "es": "Tomas de corriente",
++            "it": "Prese", "ja": "コンセント", "zh": "插座"},
++    "PV": {"fr": "Installation photovoltaïque", "en": "PV installation", "de": "PV-Anlage", "es": "Instalación fotovoltaica",
++           "it": "Impianto fotovoltaico", "ja": "太陽光発電", "zh": "光伏系统"},
++    "PFC": {"fr": "Compensation d'énergie réactive", "en": "Power factor correction", "de": "Blindleistungskompensation",
++            "es": "Compensación de reactiva", "it": "Rifasamento", "ja": "力率改善", "zh": "无功补偿"},
++    "BESS": {"fr": "Stockage par batteries", "en": "Battery storage", "de": "Batteriespeicher", "es": "Baterías",
++             "it": "Accumulo a batterie", "ja": "蓄電池", "zh": "电池储能"},
++    "UPS": {"fr": "Onduleur", "en": "UPS", "de": "USV", "es": "SAI", "it": "UPS", "ja": "UPS", "zh": "UPS"},
++    "GEN": {"fr": "Groupe électrogène", "en": "Generator set", "de": "Stromaggregat", "es": "Grupo electrógeno",
++            "it": "Gruppo elettrogeno", "ja": "発電機", "zh": "发电机组"},
++    "ATS": {"fr": "Inverseur de sources", "en": "Transfer switch", "de": "Netzumschaltung", "es": "Conmutador de redes",
++            "it": "Commutatore di rete", "ja": "切替開閉器", "zh": "双电源切换"},
++    "HTA": {"fr": "Arrivée HTA", "en": "MV incomer", "de": "MS-Einspeisung", "es": "Acometida MT", "it": "Arrivo MT",
++            "ja": "高圧受電", "zh": "中压进线"},
++    "INC": {"fr": "Arrivée générale", "en": "Main incomer", "de": "Haupteinspeisung", "es": "Acometida general",
++            "it": "Arrivo generale", "ja": "主幹", "zh": "总进线"},
++    "RCD": {"fr": "Protection différentielle", "en": "Residual current protection", "de": "Fehlerstromschutz",
++            "es": "Protección diferencial", "it": "Protezione differenziale", "ja": "漏電保護", "zh": "漏电保护"},
++    "FDR": {"fr": "Départ", "en": "Feeder", "de": "Abgang", "es": "Salida", "it": "Partenza", "ja": "分岐回路", "zh": "馈线"},
++    "ACS": {"fr": "Contrôle d'accès", "en": "Access control", "de": "Zutrittskontrolle", "es": "Control de acceso",
++            "it": "Controllo accessi", "ja": "入退室管理", "zh": "门禁系统"},
++    "TC": {"fr": "Transformateur de commande", "en": "Control transformer", "de": "Steuertransformator",
++           "es": "Transformador de mando", "it": "Trasformatore di comando", "ja": "制御用変圧器", "zh": "控制变压器"},
++    "TR": {"fr": "Transformateur", "en": "Transformer", "de": "Transformator", "es": "Transformador", "it": "Trasformatore",
++           "ja": "変圧器", "zh": "变压器"},
++    "MTR": {"fr": "Comptage", "en": "Metering", "de": "Zählung", "es": "Medida", "it": "Misura", "ja": "計量", "zh": "计量"},
++    "FIRE": {"fr": "Sécurité incendie", "en": "Fire safety", "de": "Brandschutz", "es": "Protección contra incendios",
++             "it": "Antincendio", "ja": "防災設備", "zh": "消防系统"},
++    "ES": {"fr": "Arrêt d'urgence", "en": "Emergency stop", "de": "Not-Halt", "es": "Parada de emergencia",
++           "it": "Arresto di emergenza", "ja": "非常停止", "zh": "急停"},
++    "SD": {"fr": "Porte de protection", "en": "Safety door", "de": "Schutztür", "es": "Puerta de protección",
++           "it": "Porta di protezione", "ja": "安全扉", "zh": "安全门"},
++    "RIO": {"fr": "E/S déportées", "en": "Remote I/O", "de": "Dezentrale E/A", "es": "E/S remotas", "it": "I/O remoti",
++            "ja": "リモートI/O", "zh": "远程I/O"},
++    "PLC": {"fr": "Automate", "en": "PLC", "de": "SPS", "es": "Autómata", "it": "PLC", "ja": "PLC", "zh": "PLC"},
++    "HMI": {"fr": "IHM", "en": "HMI", "de": "Bediengerät", "es": "HMI", "it": "HMI", "ja": "HMI", "zh": "人机界面"},
++    "VLV": {"fr": "Vanne", "en": "Valve", "de": "Ventil", "es": "Válvula", "it": "Valvola", "ja": "バルブ", "zh": "阀门"},
++    "WH": {"fr": "Chauffe-eau", "en": "Water heater", "de": "Warmwasserbereiter", "es": "Calentador de agua",
++           "it": "Scaldacqua", "ja": "給湯器", "zh": "热水器"},
++    "HT": {"fr": "Chauffage", "en": "Heating", "de": "Heizung", "es": "Calefacción", "it": "Riscaldamento", "ja": "暖房", "zh": "加热"},
++    "TT": {"fr": "Mesure de température", "en": "Temperature measurement", "de": "Temperaturmessung",
++           "es": "Medida de temperatura", "it": "Misura di temperatura", "ja": "温度計測", "zh": "温度测量"},
++    "PS": {"fr": "Alimentation 24 V", "en": "24 V power supply", "de": "24-V-Netzteil", "es": "Fuente 24 V",
++           "it": "Alimentatore 24 V", "ja": "24V電源", "zh": "24V电源"},
++    "MACH": {"fr": "Machine", "en": "Machine", "de": "Maschine", "es": "Máquina", "it": "Macchina", "ja": "機械", "zh": "机器"},
++}
++_QUALIFIER_RE = re.compile(r"\(?\b(voie|path|ligne|line|cote|side)\s+([A-Za-z0-9]{1,3})\b\)?", re.I)
++_QUALIFIER = {"fr": "voie", "en": "path", "de": "Pfad", "es": "vía", "it": "via", "ja": "系統", "zh": "路"}
++
++
++def function_label(name: str, lang: str = "fr") -> dict:
++    """{label, translated} of a project-specific function named after its 3D object `name`, in the
++    language `lang` of the person. See FUNCTION_SUBTYPES / FUNCTION_NAMES."""
++    lang = _lang(lang)
++    orig = _strip_desig(name) or name
++    text = _ascii(orig)
++    names, kws = None, []
++    for words, nm in FUNCTION_SUBTYPES:
++        hit = [w for w in words if re.search(r"\b" + re.escape(w) + r"\b", text)]
++        if hit:
++            names, kws = nm, hit
++            break
++    if names is None:
++        c = classify(orig)
++        names = FUNCTION_NAMES.get(c.get("mnemonic") or "")
++        kws = c.get("keywords") or []
++    if not names:
++        return {"label": orig, "translated": False}
++    target = names.get(lang) or names["en"]
++    t_ascii = _ascii(target)
++    if t_ascii in text or orig == target or any(k in t_ascii for k in kws):
++        return {"label": orig, "translated": False}  # already written in that language
++    q = _QUALIFIER_RE.search(orig)
++    qual = f"({_QUALIFIER.get(lang, 'path')} {q.group(2)})" if q else ""
++    rest = _QUALIFIER_RE.sub(" ", orig) if q else orig
++    kw_words = {w for k in kws for w in k.split()}
++    ids, lost = [], []
++    for tk in rest.replace("(", " ").replace(")", " ").split():
++        a = _ascii(tk)
++        if not a or all(w in kw_words or w in _FILLER for w in a.split()):
++            continue
++        if any(ch.isdigit() for ch in tk) or (len(tk) <= 4 and tk.isupper()) or len(a) == 1:
++            if tk not in target.split():
++                ids.append(tk)
++        else:
++            lost.append(tk)
++    label = " ".join([target] + ids + ([qual] if qual else []))
++    if lost:
++        label += f" ({orig})"
++    return {"label": label[:200], "translated": True}
++
++
+ def _center(box):
+     return [(box[0][i] + box[1][i]) / 2 for i in range(3)] if box else None
+ 
+@@ -462,6 +651,13 @@ def identify(store, project_id: str, lang: str = "fr") -> dict:
+             for li in items:
+                 if li["kind"] == "location" and li["code"] == it["location"] and it["code"] not in li["functions"]:
+                     li["functions"].append(it["code"])
++    for it in items:  # a project-specific function named after its object: its label in the person's language
++        if it["kind"] == "plant" and it["origin"] == "project" and it.get("object") and it["status"] == "new":
++            fl = function_label(it["object"]["name"], lang)
++            if fl["translated"]:
++                it["label"] = it["label_en"] = fl["label"]
++                it["justification"] = it["justification"][:-1] + f" ; libellé dans la langue de l'interface : « {fl['label']} »."
++                it["justification_en"] = it["justification_en"][:-1] + f"; label in the interface language: “{fl['label']}”."
+     items.sort(key=lambda i: (0 if i["kind"] == "location" else 1, (i.get("object") or i.get("source_object"))["index"]))
+     return {"scene": {k: v for k, v in scene.items() if k != "objects"}, "items": items,
+             "unrecognized": unrecognized[:200], "threshold": REF_THRESHOLD,
+diff --git a/electra_backend/twin_generation.py b/electra_backend/twin_generation.py
+index 33de00e..98e08f3 100644
+--- a/electra_backend/twin_generation.py
++++ b/electra_backend/twin_generation.py
+@@ -28,6 +28,8 @@ from typing import Optional
+ 
+ from qet_parser.model import QetParseError
+ 
++from qet_parser import distribution
++
+ from . import errors as E
+ from . import function_catalog as FC
+ from .errors import ApiError
+@@ -67,8 +69,8 @@ def plan(store, project_id: str, location: Optional[str] = None, codes=None, ove
+         loc = "+" + loc
+     wanted = {c.strip() if c.strip().startswith("=") else "=" + c.strip() for c in (codes or []) if c.strip()}
+     data = W.list_locations(store, project_id)
+-    if loc and loc not in {l["code"] for l in data["locations"]}:
+-        raise ApiError(E.NOT_FOUND, f"no location {loc} in this project")
++    if loc:
++        loc = _location_code(data, loc)
+     unknown = wanted - {p["code"] for p in data["plants"]}
+     if unknown:
+         raise ApiError(E.NOT_FOUND, f"no function {', '.join(sorted(unknown))} in this project")
+@@ -135,6 +137,18 @@ def plan(store, project_id: str, location: Optional[str] = None, codes=None, ove
+                        "skipped": len(skipped)}}
+ 
+ 
++def _location_code(data: dict, loc: str) -> str:
++    """The code of a location given by its code, its code without the case ("+tgbt-a") or its name
++    ("Main LV switchboard A")."""
++    if loc in {l["code"] for l in data["locations"]}:
++        return loc
++    key = loc.lstrip("+").strip().lower()
++    hit = [l["code"] for l in data["locations"] if key in (l["code"].lstrip("+").lower(), (l["label"] or "").lower())]
++    if len(hit) != 1:
++        raise ApiError(E.NOT_FOUND, f"no location {loc} in this project")
++    return hit[0]
++
++
+ def _pair_generators(chosen: list, skipped: list) -> list:
+     """A generator set =GENn and its transfer switch =ATSn share the reference function « Groupe
+     électrogène et inverseur de sources »: ONE transfer-switch schematic is drawn, on =ATSn, naming
+@@ -198,7 +212,13 @@ def generate(project, groups) -> dict:
+     groups = _check_groups(groups)
+     used = generator.used_labels(project)
+     wanted = [f.get("designation") for g in groups for f in g["functions"] if f.get("designation")]
+-    reserved = {d for d in wanted if d not in used and wanted.count(d) == 1}
++    # a designation shown ONLY on a distribution diagram (single-line) is the same device: it is reused
++    # on the wiring folios (qet_parser.distribution links both sides by designation), never avoided
++    dist = distribution.distribution_diagram_ids(project)
++    on_dist = {dev.reference for dg, dev in project._all_devices() if dev.reference and dg.id in dist}
++    on_wiring = {dev.reference for dg, dev in project._all_devices() if dev.reference and dg.id not in dist}
++    shared = on_dist - on_wiring
++    reserved = {d for d in wanted if wanted.count(d) == 1 and (d not in used or d in shared)}
+     parts, ties = [], []
+     for g in groups:
+         spec = R.build(g["recipe"], dict(g.get("params") or {}), used | reserved)
+@@ -294,3 +314,89 @@ def resolve(store, project_id: str, params: dict) -> dict:
+         why = "; ".join(f"{s['code']}: {s['reason']}" for s in p["skipped"][:12]) or "aucune fonction dans ce périmètre"
+         raise ApiError(E.VALIDATION_ERROR, f"rien à dessiner — {why}")
+     return {"groups": p["groups"]}
++
++
++# ------------------------------------------------------------ distribution diagram from the twin
++#
++# "Generate the distribution diagram of +TGBT-A": the single-line of a switchboard read from the twin.
++# Its feeders are the feeder functions located in it (reference functions below), each with the
++# designation of its 3D object (Q11 in "Disjoncteur Q11"); its source is the transformer function of
++# the same path ("Transformateur T1 (voie A)" for +TGBT-A) when the twin has one. The spec goes to the
++# existing pipeline tool generate_distribution: one command held for approval. The single-line's
++# devices carry no function "=" (they would count as the function drawn): the wiring schematics
++# generated afterwards reuse the same designations, and the DRC links both sides by designation.
++
++FEEDER_PROTECTION = {"ref.feeder_breaker": "breaker", "ref.subboard_feeder": "breaker",
++                     "ref.rcd_protection": "rcd", "ref.fuse_feeder": "fuse"}
++SOURCE_REFS = ("ref.lv_transformer",)
++_PATH_RE = re.compile(r"\b(?:voie|path|line|ligne|side|cote|côté)\s+([A-Za-z0-9]{1,3})\b", re.I)
++
++
++def _natural_key(s: str):
++    return [int(p) if p.isdigit() else p.lower() for p in re.split(r"(\d+)", s or "")]
++
++
++def _path_of(name: str) -> str:
++    m = _PATH_RE.search(name or "")
++    return m.group(1).upper() if m else ""
++
++
++def _tag(object_name: str, prefix: str) -> str:
++    m = re.search(rf"\b({re.escape(prefix)}\d{{1,4}})\b", object_name or "")
++    return m.group(1) if m else ""
++
++
++def plan_distribution(store, project_id: str, location: str, overrides=None) -> dict:
++    """{location, spec: {title, source, incomer, feeders}, feeders: [{code, designation}], source_function}
++    for the location's single-line. Nothing is written. overrides (strings shown on the diagram):
++    rating (feeders, "250 A"), source_rating ("1600 kVA"), incomer ("Q10"), incomer_rating ("2500 A")."""
++    from . import warehouse as W
++
++    if not isinstance(location, str) or not location.strip():
++        raise ApiError(E.VALIDATION_ERROR, "location is required, e.g. +TGBT-A")
++    ov = overrides or {}
++    if not isinstance(ov, dict) or not all(k in ("rating", "source_rating", "incomer", "incomer_rating")
++                                           and isinstance(v, (str, int, float)) for k, v in ov.items()):
++        raise ApiError(E.VALIDATION_ERROR, "overrides: {rating?, source_rating?, incomer?, incomer_rating?}")
++    ov = {k: str(v).strip() for k, v in ov.items()}
++    loc = location.strip()
++    data = W.list_locations(store, project_id)
++    loc = _location_code(data, loc if loc.startswith("+") else "+" + loc)
++    label = next((l["label"] for l in data["locations"] if l["code"] == loc), "") or loc
++    feeders = []
++    for f in data["plants"]:
++        if loc not in [x["code"] for x in f.get("locations") or []]:
++            continue
++        prot = FEEDER_PROTECTION.get(f.get("reference_id") or "")
++        if not prot:
++            continue
++        obj = (f.get("object") or {}).get("name") or ""
++        feeders.append({"code": f["code"], "designation": _tag(obj, "Q"), "protection": prot})
++    if not feeders:
++        raise ApiError(E.VALIDATION_ERROR, f"no feeder function (circuit-breaker / fuse / RCD feeder) in {loc}: "
++                                           "identify the functions first, or give the feeders by hand")
++    if len(feeders) > 24:
++        raise ApiError(E.VALIDATION_ERROR, f"{len(feeders)} feeders in {loc}: at most 24 on one distribution diagram")
++    feeders.sort(key=lambda x: _natural_key(x["designation"] or x["code"]))
++    # the source: the transformer function of the same path (+TGBT-A <- "Transformateur T1 (voie A)")
++    board_path = (re.search(r"-([A-Za-z0-9]{1,3})$", loc) or [None, ""])[1].upper()
++    trs = [f for f in data["plants"] if (f.get("reference_id") or "") in SOURCE_REFS]
++    same = [f for f in trs if board_path and _path_of((f.get("object") or {}).get("name") or "") == board_path]
++    src_fn = same[0] if len(same) == 1 else (trs[0] if len(trs) == 1 else None)
++    source = {"rating": ov.get("source_rating", "")}
++    if src_fn is not None:
++        source.update(designation=_tag((src_fn.get("object") or {}).get("name") or "", "T"), description=src_fn["code"])
++    spec = {"title": f"{loc} – {label}" if label != loc else loc,
++            "source": {k: v for k, v in source.items() if v},
++            "incomer": {k: v for k, v in (("designation", ov.get("incomer", "")),
++                                          ("rating", ov.get("incomer_rating", ""))) if v},
++            "feeders": [{"protection": x["protection"], **({"designation": x["designation"]} if x["designation"] else {}),
++                         **({"rating": ov["rating"]} if ov.get("rating") else {}),
++                         "load": {"kind": "load", "description": x["code"]}} for x in feeders]}
++    return {"location": loc, "spec": spec, "feeders": [{"code": x["code"], "designation": x["designation"]} for x in feeders],
++            "source_function": src_fn["code"] if src_fn else None}
++
++
++def resolve_distribution(store, project_id: str, params: dict) -> dict:
++    """Tool params {location, overrides?} -> the params of the pipeline tool generate_distribution."""
++    return plan_distribution(store, project_id, params.get("location") or "", params.get("overrides"))["spec"]
+diff --git a/tests/test_twin_generation.py b/tests/test_twin_generation.py
+index c46fdf9..a2b0a60 100644
+--- a/tests/test_twin_generation.py
++++ b/tests/test_twin_generation.py
+@@ -237,3 +237,107 @@ def test_http_plan_and_generate():
+     finally:
+         httpd.shutdown()
+         store.close()
++
++
++
++def test_a_location_can_be_named_by_its_label(twin):
++    store, pipeline, pid = twin
++    label = next(l["label"] for l in W.list_locations(store, pid)["locations"] if l["code"] == "+TGBT-A")
++    assert TG.plan(store, pid, label)["location"] == "+TGBT-A"
++    assert TG.plan(store, pid, "tgbt-a")["location"] == "+TGBT-A"
++
++
++def _distribution(pipeline, pid, spec):
++    r = pipeline.execute(pid, "generate_distribution", spec)
++    assert r["ok"], r["errors"]
++    assert r["status"] == "pending_approval"
++    assert pipeline.commit_change(pid, r["command_id"])["ok"]
++    return r
++
++
++def test_distribution_of_a_location_is_read_from_the_twin(twin):
++    store, pipeline, pid = twin
++    p = TG.plan_distribution(store, pid, "+TGBT-A", {"rating": "250 A", "source_rating": "1600 kVA"})
++    assert p["location"] == "+TGBT-A" and [f["designation"] for f in p["feeders"]] == ["Q11", "Q12", "Q13"]
++    spec = p["spec"]
++    assert spec["title"].startswith("+TGBT-A")
++    assert spec["source"] == {"rating": "1600 kVA", "designation": "T1", "description": "=TR1"}  # same path (voie A)
++    assert [f["designation"] for f in spec["feeders"]] == ["Q11", "Q12", "Q13"]
++    assert all(f["rating"] == "250 A" and f["load"]["description"].startswith("=FDR") for f in spec["feeders"])
++    assert not store.load_project(pid).diagrams  # nothing written
++    with pytest.raises(ApiError):
++        TG.plan_distribution(store, pid, "+NOWHERE")
++    with pytest.raises(ApiError):
++        TG.plan_distribution(store, pid, "+SALLE-ELECTRIQUE")  # no feeder there
++    with pytest.raises(ApiError):
++        TG.plan_distribution(store, pid, "+TGBT-A", {"colour": "red"})
++
++
++def test_wiring_reuses_the_designations_of_the_distribution_diagram(twin):
++    from qet_parser import distribution
++
++    store, pipeline, pid = twin
++    _distribution(pipeline, pid, TG.resolve_distribution(store, pid, {"location": "+TGBT-A"}))
++    project = store.load_project(pid)
++    dist = distribution.distribution_diagram_ids(project)
++    assert len(dist) == 1
++    on_dist = {dev.reference for dg, dev in project._all_devices() if dg.id in dist and dev.reference}
++    assert {"Q11", "Q12", "Q13"} <= on_dist
++    # the twin's functions are still to be drawn: the single-line does not count as their schematic
++    assert [g["recipe"] for g in TG.plan(store, pid, "+TGBT-A")["groups"]] == ["feeder_breaker"]
++    r = _commit(pipeline, pid, TG.resolve(store, pid, {"location": "+TGBT-A"}))
++    funcs = {f["code"]: f for f in r["data"]["functions"]}
++    assert [funcs[c]["devices"][0] for c in ("=FDR11", "=FDR12", "=FDR13")] == ["Q11", "Q12", "Q13"]  # not Q14..
++    drc = pipeline.run_drc_tool(pid)
++    assert drc["errors"] == []
++    assert not [w for w in drc.get("warnings", []) if "Q11" in json.dumps(w) and "missing" in json.dumps(w).lower()]
++    # a designation used twice on wiring folios is still never duplicated
++    project = store.load_project(pid)
++    wiring = [dev.reference for dg, dev in project._all_devices() if dg.id not in dist and dev.reference]
++    assert wiring.count("Q11") == 1
++
++
++def test_assistant_offline_generates_the_distribution_diagram_from_the_twin(twin):
++    from electra_backend.assistant.agent import Assistant, tool_definitions
++
++    store, pipeline, pid = twin
++    assert "generate_distribution_from_twin" in {t["name"] for t in tool_definitions()}
++    a = Assistant(store, pipeline)
++    sid = a.open_session(pid, "u")["id"]
++    out = a.send(sid, "Generate the distribution diagram of +TGBT-A, 1600 kVA, 250 A feeders", module="design")
++    (p,) = out["proposals"]
++    assert p["tool"] == "generate_distribution" and "Q11" in out["reply"]
++    assert p["params"]["source"]["rating"] == "1600 kVA" and p["params"]["feeders"][0]["rating"] == "250 A"
++    assert not store.load_project(pid).diagrams
++    assert a.decide(sid, p["command_id"], True)["result"]["ok"]
++    assert len(store.load_project(pid).diagrams) == 1
++    out = a.send(sid, "Generate the schematics of +TGBT-A", module="warehouse")  # wiring, not distribution
++    (p,) = out["proposals"]
++    assert p["tool"] == "generate_from_functions"
++
++
++def test_http_generate_distribution(twin):
++    import urllib.error
++    import urllib.request
++
++    from electra_backend.api import serve
++
++    store, pipeline, pid = twin
++    httpd = serve(store, port=0)
++    base = f"http://127.0.0.1:{httpd.server_address[1]}"
++
++    def post(path, body):
++        req = urllib.request.Request(base + path, json.dumps(body).encode(), {"Content-Type": "application/json"})
++        try:
++            with urllib.request.urlopen(req) as r:
++                return r.status, json.loads(r.read())
++        except urllib.error.HTTPError as e:
++            return e.code, json.loads(e.read())
++
++    try:
++        st, r = post(f"/warehouse/projects/{pid}/generate/distribution", {"location": "+TGBT-A"})
++        assert st == 200 and r["status"] == "pending_approval" and r["command_id"]
++        st, r = post(f"/warehouse/projects/{pid}/generate/distribution", {"location": "+NOWHERE"})
++        assert st in (400, 404)
++    finally:
++        httpd.shutdown()
+diff --git a/tests/test_warehouse.py b/tests/test_warehouse.py
+index b367bff..729abf0 100644
+--- a/tests/test_warehouse.py
++++ b/tests/test_warehouse.py
+@@ -561,3 +561,40 @@ def test_http_delete_many(server):
+     st, r = _req(url + "/delete_many", {"items": [{"kind": "plant", "code": "=B1"}, {"kind": "location", "code": "+L1"},
+                                                   {"kind": "location", "code": "+CAB1"}], "keep_used": True})
+     assert st == 200 and len(r["deleted"]) == 2 and r["kept"][0]["code"] == "+CAB1"
++
++
++def test_project_specific_function_labels_follow_the_language_of_the_person():
++    from electra_backend.scene_identify import function_label as F
++
++    assert F("Pompe eau glacée P2 (voie B)", "en") == {"label": "Chilled water pump P2 (path B)", "translated": True}
++    assert F("Pompe eau glacée P2 (voie B)", "fr")["translated"] is False  # already French
++    assert F("Pompe eau glacée P2 (voie B)", "de")["label"] == "Kaltwasserpumpe P2 (Pfad B)"
++    assert F("Arrivée réseau HTA", "en")["label"] == "MV utility incomer"
++    assert F("Contrôle d'accès", "en")["label"] == "Access control"
++    assert F("Automate de supervision BMS", "en")["label"] == "BMS controller"
++    assert F("Chilled water pump P1 (path A)", "fr")["label"] == "Pompe eau glacée P1 (voie A)"
++    # words that cannot be translated are kept, in parentheses, with the original name
++    assert F("Skid pompe P1", "en")["label"] == "Pump P1 (Skid pompe P1)"
++    assert F("Tuyauterie", "en") == {"label": "Tuyauterie", "translated": False}  # not a kind of function
++
++
++def test_data_centre_places_are_named_in_the_language_of_the_person():
++    from electra_backend.scene_identify import location_label as L
++
++    assert L("Salle informatique", "en")["label"] == "Data hall"
++    assert L("Zone baies R01", "en")["label"] == "Rack row R01"
++    assert L("Zone GE extérieure", "en")["label"] == "Generator yard"
++    assert L("Local technique froid", "en")["label"] == "Cooling plant room"
++    assert L("TD critique A", "en") == {"label": "Critical distribution board A",
++                                       "code_base": "CRITICAL-DISTRIBUTION-BOARD-A", "translated": True}  # not cut at 24
++    assert L("TD critique A", "fr")["label"] == "TD critique A" and L("Data hall", "fr")["label"] == "Salle informatique"
++
++
++def test_an_acronym_stays_the_location_code_in_every_language():
++    from electra_backend.scene_identify import location_label as L
++
++    en = L("TGBT A", "en")
++    assert en["label"] == "Main LV switchboard A" and en["code_base"] == "TGBT-A"  # same code in every language
++    assert L("TGBT A", "fr") == {"label": "TGBT A", "code_base": "TGBT-A", "translated": False}
++    assert L("TGBT A", "de")["code_base"] == "TGBT-A"
++    assert L("TD critique A", "en")["code_base"] == "CRITICAL-DISTRIBUTION-BOARD-A"  # words, not an acronym

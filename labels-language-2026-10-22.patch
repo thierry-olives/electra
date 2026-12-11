@@ -1,0 +1,259 @@
+diff --git a/electra_backend/scene_identify.py b/electra_backend/scene_identify.py
+index c04f0c5..e3d4d9f 100644
+--- a/electra_backend/scene_identify.py
++++ b/electra_backend/scene_identify.py
+@@ -191,6 +191,51 @@ def _slug(name: str, n=24) -> str:
+ # -> "Electrical room 2"), and the original name in parentheses when other words would be lost.
+ LANGS = ("fr", "en", "de", "es", "it", "ja", "zh")
+ LOCATION_TYPES = [
++    # specific places first (a data centre, a utility building): the first type found wins
++    ({"fr": ["batiment data center", "batiment datacenter"], "en": ["data center building", "data centre building"]},
++     {"fr": "Bâtiment data center", "en": "Data center building", "de": "Rechenzentrumsgebäude",
++      "es": "Edificio del centro de datos", "it": "Edificio data center", "ja": "データセンター棟", "zh": "数据中心大楼"}),
++    ({"fr": ["salle informatique", "salle serveurs", "salle des serveurs"], "en": ["data hall", "server room", "it room"],
++      "de": ["serverraum"], "es": ["sala de servidores"], "it": ["sala server"]},
++     {"fr": "Salle informatique", "en": "Data hall", "de": "Serverraum", "es": "Sala de servidores", "it": "Sala server",
++      "ja": "サーバールーム", "zh": "机房"}),
++    ({"fr": ["zone baies", "rangee de baies", "rangee"], "en": ["rack row", "rack area"], "de": ["rackreihe"],
++      "es": ["fila de racks"], "it": ["fila di rack"]},
++     {"fr": "Rangée de baies", "en": "Rack row", "de": "Rackreihe", "es": "Fila de racks", "it": "Fila di rack",
++      "ja": "ラック列", "zh": "机柜列"}),
++    ({"fr": ["zone ge exterieure", "zone ge", "zone groupes electrogenes", "zone groupe electrogene"],
++      "en": ["generator yard", "generator area"]},
++     {"fr": "Zone groupes électrogènes", "en": "Generator yard", "de": "Aggregatebereich",
++      "es": "Zona de grupos electrógenos", "it": "Area gruppi elettrogeni", "ja": "発電機エリア", "zh": "发电机区域"}),
++    ({"fr": ["local technique froid", "local froid", "salle des groupes froid"], "en": ["cooling plant room", "chiller room"],
++      "de": ["kaltezentrale", "kaeltezentrale"], "es": ["sala de enfriadoras"], "it": ["centrale frigorifera"]},
++     {"fr": "Local technique froid", "en": "Cooling plant room", "de": "Kältezentrale", "es": "Sala de enfriadoras",
++      "it": "Centrale frigorifera", "ja": "冷凍機室", "zh": "冷冻站"}),
++    ({"fr": ["local surete et services", "local surete"], "en": ["security and services room", "security room"]},
++     {"fr": "Local sûreté et services", "en": "Security and services room", "de": "Sicherheits- und Technikraum",
++      "es": "Sala de seguridad y servicios", "it": "Locale sicurezza e servizi", "ja": "防災・設備室", "zh": "安防及设备间"}),
++    ({"fr": ["local hta", "poste hta"], "en": ["mv room", "mv substation"]},
++     {"fr": "Local HTA", "en": "MV room", "de": "Mittelspannungsraum", "es": "Sala de media tensión",
++      "it": "Locale media tensione", "ja": "高圧室", "zh": "中压室"}),
++    ({"fr": ["cellule hta"], "en": ["mv cubicle"]},
++     {"fr": "Cellule HTA", "en": "MV cubicle", "de": "Mittelspannungsfeld", "es": "Celda de media tensión",
++      "it": "Cella media tensione", "ja": "高圧キュービクル", "zh": "中压开关柜"}),
++    ({"fr": ["td services generaux", "tableau services generaux"], "en": ["general services board"]},
++     {"fr": "TD services généraux", "en": "General services board", "de": "Unterverteilung Allgemeinbereich",
++      "es": "Cuadro de servicios generales", "it": "Quadro servizi generali", "ja": "共用分電盤", "zh": "公共服务配电箱"}),
++    ({"fr": ["td eclairage de secours", "tableau eclairage de secours"], "en": ["emergency lighting board"]},
++     {"fr": "TD éclairage de secours", "en": "Emergency lighting board", "de": "Sicherheitsbeleuchtungsverteiler",
++      "es": "Cuadro de alumbrado de emergencia", "it": "Quadro illuminazione di emergenza", "ja": "非常照明分電盤",
++      "zh": "应急照明配电箱"}),
++    ({"fr": ["td critique", "tableau critique"], "en": ["critical distribution board", "critical board"]},
++     {"fr": "TD critique", "en": "Critical distribution board", "de": "Verteilung kritische Lasten", "es": "Cuadro crítico",
++      "it": "Quadro carichi critici", "ja": "重要負荷分電盤", "zh": "关键负载配电箱"}),
++    ({"fr": ["td froid", "tableau froid"], "en": ["cooling distribution board", "cooling board"]},
++     {"fr": "TD froid", "en": "Cooling distribution board", "de": "Verteilung Kälte", "es": "Cuadro de refrigeración",
++      "it": "Quadro raffreddamento", "ja": "冷却設備分電盤", "zh": "制冷配电箱"}),
++    ({"fr": ["armoire pdu"], "en": ["pdu cabinet"], "de": ["pdu schrank"]},
++     {"fr": "Armoire PDU", "en": "PDU cabinet", "de": "PDU-Schrank", "es": "Armario PDU", "it": "Armadio PDU",
++      "ja": "PDU盤", "zh": "PDU柜"}),
+     ({"fr": ["tgbt", "tableau general basse tension"], "en": ["main lv switchboard", "main switchboard", "msb"],
+       "de": ["nshv", "niederspannungshauptverteilung"], "es": ["cuadro general"], "it": ["quadro generale"]},
+      {"fr": "TGBT", "en": "Main LV switchboard", "de": "NSHV", "es": "Cuadro general BT", "it": "Quadro generale BT",
+@@ -306,10 +351,152 @@ def location_label(name: str, lang: str = "fr") -> dict:
+     if lost:
+         label += f" ({orig})"
+     base_lang = lang if lang in ("fr", "en", "de", "es", "it") else "en"
+-    code_base = tokens[0] if acronym else _slug(" ".join([names[base_lang]] + ids))
++    # a translated name is longer than a native one ("Critical distribution board A"): not cut at 24
++    code_base = tokens[0] if acronym else _slug(" ".join([names[base_lang]] + ids), 40)
+     return {"label": label[:200], "code_base": code_base, "translated": True}
+ 
+ 
++# ---- project-specific function names in the language of the person ------------------------------
++# A function matched to a reference function takes the reference's name (fr / en). A project-specific
++# one is named after its 3D object, which is written in the model's own language: its label is given in
++# the interface language like the locations (location_label): the name of the kind of function in that
++# language + the identifiers of the object name ("Pompe eau glacée P2 (voie B)" -> "Chilled water pump
++# P2 (path B)"), and the original name in parentheses when other words would be lost.
++FUNCTION_SUBTYPES = [  # specific kinds first: (keywords, ascii lower case, any language), names
++    (["pompe eau glacee", "pompe d eau glacee", "pompe eau froide", "chilled water pump", "chw pump"],
++     {"fr": "Pompe eau glacée", "en": "Chilled water pump", "de": "Kaltwasserpumpe", "es": "Bomba de agua helada",
++      "it": "Pompa acqua refrigerata", "ja": "冷水ポンプ", "zh": "冷冻水泵"}),
++    (["arrivee reseau hta", "arrivee hta", "livraison hta", "poste de livraison", "raccordement hta", "mv incomer",
++      "mv utility incomer", "mv supply", "utility mv supply"],
++     {"fr": "Arrivée réseau HTA", "en": "MV utility incomer", "de": "Mittelspannungseinspeisung",
++      "es": "Acometida de media tensión", "it": "Arrivo media tensione", "ja": "高圧受電", "zh": "中压进线"}),
++    (["controle d acces", "controle acces", "access control", "lecteur de badges", "badgeuse"],
++     {"fr": "Contrôle d'accès", "en": "Access control", "de": "Zutrittskontrolle", "es": "Control de acceso",
++      "it": "Controllo accessi", "ja": "入退室管理", "zh": "门禁系统"}),
++    (["automate de supervision", "supervision gtb", "gtb", "gtc", "bms controller", "building management"],
++     {"fr": "Automate de supervision GTB", "en": "BMS controller", "de": "GLT-Steuerung", "es": "Controlador BMS",
++      "it": "Controllore BMS", "ja": "BMSコントローラ", "zh": "楼宇管理控制器"}),
++]
++FUNCTION_NAMES = {  # rule mnemonic (FUNCTION_RULES) -> name of the kind of function per language
++    "PU": {"fr": "Pompe", "en": "Pump", "de": "Pumpe", "es": "Bomba", "it": "Pompa", "ja": "ポンプ", "zh": "泵"},
++    "HVAC": {"fr": "Groupe CVC", "en": "HVAC unit", "de": "Klimagerät", "es": "Unidad HVAC", "it": "Unità HVAC",
++             "ja": "空調機", "zh": "空调机组"},
++    "VFD": {"fr": "Variateur", "en": "Variable-frequency drive", "de": "Frequenzumrichter", "es": "Variador",
++            "it": "Inverter", "ja": "インバータ", "zh": "变频器"},
++    "SS": {"fr": "Démarreur progressif", "en": "Soft starter", "de": "Sanftanlasser", "es": "Arrancador suave",
++           "it": "Avviatore statico", "ja": "ソフトスタータ", "zh": "软启动器"},
++    "CV": {"fr": "Convoyeur", "en": "Conveyor", "de": "Förderband", "es": "Transportador", "it": "Trasportatore",
++           "ja": "コンベヤ", "zh": "输送机"},
++    "FAN": {"fr": "Ventilateur", "en": "Fan", "de": "Lüfter", "es": "Ventilador", "it": "Ventilatore", "ja": "ファン", "zh": "风机"},
++    "CMP": {"fr": "Compresseur", "en": "Compressor", "de": "Kompressor", "es": "Compresor", "it": "Compressore",
++            "ja": "コンプレッサ", "zh": "压缩机"},
++    "MIX": {"fr": "Agitateur", "en": "Mixer", "de": "Rührwerk", "es": "Agitador", "it": "Agitatore", "ja": "撹拌機", "zh": "搅拌机"},
++    "LIFT": {"fr": "Levage", "en": "Lifting equipment", "de": "Hebezeug", "es": "Elevación", "it": "Sollevamento",
++             "ja": "昇降機", "zh": "起重设备"},
++    "MOT": {"fr": "Moteur", "en": "Motor", "de": "Motor", "es": "Motor", "it": "Motore", "ja": "モータ", "zh": "电机"},
++    "EL": {"fr": "Éclairage de sécurité", "en": "Emergency lighting", "de": "Sicherheitsbeleuchtung",
++           "es": "Alumbrado de emergencia", "it": "Illuminazione di emergenza", "ja": "非常照明", "zh": "应急照明"},
++    "LC": {"fr": "Barrière immatérielle", "en": "Light curtain", "de": "Lichtvorhang", "es": "Cortina de luz",
++           "it": "Barriera fotoelettrica", "ja": "ライトカーテン", "zh": "光幕"},
++    "SL": {"fr": "Colonne lumineuse", "en": "Stack light", "de": "Signalsäule", "es": "Columna luminosa",
++           "it": "Colonna luminosa", "ja": "積層表示灯", "zh": "信号灯柱"},
++    "LT": {"fr": "Éclairage", "en": "Lighting", "de": "Beleuchtung", "es": "Alumbrado", "it": "Illuminazione",
++           "ja": "照明", "zh": "照明"},
++    "EV": {"fr": "Borne de recharge", "en": "EV charging point", "de": "Ladestation", "es": "Punto de recarga",
++           "it": "Punto di ricarica", "ja": "EV充電器", "zh": "充电桩"},
++    "SOC": {"fr": "Prises de courant", "en": "Socket outlets", "de": "Steckdosen", "es": "Tomas de corriente",
++            "it": "Prese", "ja": "コンセント", "zh": "插座"},
++    "PV": {"fr": "Installation photovoltaïque", "en": "PV installation", "de": "PV-Anlage", "es": "Instalación fotovoltaica",
++           "it": "Impianto fotovoltaico", "ja": "太陽光発電", "zh": "光伏系统"},
++    "PFC": {"fr": "Compensation d'énergie réactive", "en": "Power factor correction", "de": "Blindleistungskompensation",
++            "es": "Compensación de reactiva", "it": "Rifasamento", "ja": "力率改善", "zh": "无功补偿"},
++    "BESS": {"fr": "Stockage par batteries", "en": "Battery storage", "de": "Batteriespeicher", "es": "Baterías",
++             "it": "Accumulo a batterie", "ja": "蓄電池", "zh": "电池储能"},
++    "UPS": {"fr": "Onduleur", "en": "UPS", "de": "USV", "es": "SAI", "it": "UPS", "ja": "UPS", "zh": "UPS"},
++    "GEN": {"fr": "Groupe électrogène", "en": "Generator set", "de": "Stromaggregat", "es": "Grupo electrógeno",
++            "it": "Gruppo elettrogeno", "ja": "発電機", "zh": "发电机组"},
++    "ATS": {"fr": "Inverseur de sources", "en": "Transfer switch", "de": "Netzumschaltung", "es": "Conmutador de redes",
++            "it": "Commutatore di rete", "ja": "切替開閉器", "zh": "双电源切换"},
++    "HTA": {"fr": "Arrivée HTA", "en": "MV incomer", "de": "MS-Einspeisung", "es": "Acometida MT", "it": "Arrivo MT",
++            "ja": "高圧受電", "zh": "中压进线"},
++    "INC": {"fr": "Arrivée générale", "en": "Main incomer", "de": "Haupteinspeisung", "es": "Acometida general",
++            "it": "Arrivo generale", "ja": "主幹", "zh": "总进线"},
++    "RCD": {"fr": "Protection différentielle", "en": "Residual current protection", "de": "Fehlerstromschutz",
++            "es": "Protección diferencial", "it": "Protezione differenziale", "ja": "漏電保護", "zh": "漏电保护"},
++    "FDR": {"fr": "Départ", "en": "Feeder", "de": "Abgang", "es": "Salida", "it": "Partenza", "ja": "分岐回路", "zh": "馈线"},
++    "ACS": {"fr": "Contrôle d'accès", "en": "Access control", "de": "Zutrittskontrolle", "es": "Control de acceso",
++            "it": "Controllo accessi", "ja": "入退室管理", "zh": "门禁系统"},
++    "TC": {"fr": "Transformateur de commande", "en": "Control transformer", "de": "Steuertransformator",
++           "es": "Transformador de mando", "it": "Trasformatore di comando", "ja": "制御用変圧器", "zh": "控制变压器"},
++    "TR": {"fr": "Transformateur", "en": "Transformer", "de": "Transformator", "es": "Transformador", "it": "Trasformatore",
++           "ja": "変圧器", "zh": "变压器"},
++    "MTR": {"fr": "Comptage", "en": "Metering", "de": "Zählung", "es": "Medida", "it": "Misura", "ja": "計量", "zh": "计量"},
++    "FIRE": {"fr": "Sécurité incendie", "en": "Fire safety", "de": "Brandschutz", "es": "Protección contra incendios",
++             "it": "Antincendio", "ja": "防災設備", "zh": "消防系统"},
++    "ES": {"fr": "Arrêt d'urgence", "en": "Emergency stop", "de": "Not-Halt", "es": "Parada de emergencia",
++           "it": "Arresto di emergenza", "ja": "非常停止", "zh": "急停"},
++    "SD": {"fr": "Porte de protection", "en": "Safety door", "de": "Schutztür", "es": "Puerta de protección",
++           "it": "Porta di protezione", "ja": "安全扉", "zh": "安全门"},
++    "RIO": {"fr": "E/S déportées", "en": "Remote I/O", "de": "Dezentrale E/A", "es": "E/S remotas", "it": "I/O remoti",
++            "ja": "リモートI/O", "zh": "远程I/O"},
++    "PLC": {"fr": "Automate", "en": "PLC", "de": "SPS", "es": "Autómata", "it": "PLC", "ja": "PLC", "zh": "PLC"},
++    "HMI": {"fr": "IHM", "en": "HMI", "de": "Bediengerät", "es": "HMI", "it": "HMI", "ja": "HMI", "zh": "人机界面"},
++    "VLV": {"fr": "Vanne", "en": "Valve", "de": "Ventil", "es": "Válvula", "it": "Valvola", "ja": "バルブ", "zh": "阀门"},
++    "WH": {"fr": "Chauffe-eau", "en": "Water heater", "de": "Warmwasserbereiter", "es": "Calentador de agua",
++           "it": "Scaldacqua", "ja": "給湯器", "zh": "热水器"},
++    "HT": {"fr": "Chauffage", "en": "Heating", "de": "Heizung", "es": "Calefacción", "it": "Riscaldamento", "ja": "暖房", "zh": "加热"},
++    "TT": {"fr": "Mesure de température", "en": "Temperature measurement", "de": "Temperaturmessung",
++           "es": "Medida de temperatura", "it": "Misura di temperatura", "ja": "温度計測", "zh": "温度测量"},
++    "PS": {"fr": "Alimentation 24 V", "en": "24 V power supply", "de": "24-V-Netzteil", "es": "Fuente 24 V",
++           "it": "Alimentatore 24 V", "ja": "24V電源", "zh": "24V电源"},
++    "MACH": {"fr": "Machine", "en": "Machine", "de": "Maschine", "es": "Máquina", "it": "Macchina", "ja": "機械", "zh": "机器"},
++}
++_QUALIFIER_RE = re.compile(r"\(?\b(voie|path|ligne|line|cote|side)\s+([A-Za-z0-9]{1,3})\b\)?", re.I)
++_QUALIFIER = {"fr": "voie", "en": "path", "de": "Pfad", "es": "vía", "it": "via", "ja": "系統", "zh": "路"}
++
++
++def function_label(name: str, lang: str = "fr") -> dict:
++    """{label, translated} of a project-specific function named after its 3D object `name`, in the
++    language `lang` of the person. See FUNCTION_SUBTYPES / FUNCTION_NAMES."""
++    lang = _lang(lang)
++    orig = _strip_desig(name) or name
++    text = _ascii(orig)
++    names, kws = None, []
++    for words, nm in FUNCTION_SUBTYPES:
++        hit = [w for w in words if re.search(r"\b" + re.escape(w) + r"\b", text)]
++        if hit:
++            names, kws = nm, hit
++            break
++    if names is None:
++        c = classify(orig)
++        names = FUNCTION_NAMES.get(c.get("mnemonic") or "")
++        kws = c.get("keywords") or []
++    if not names:
++        return {"label": orig, "translated": False}
++    target = names.get(lang) or names["en"]
++    t_ascii = _ascii(target)
++    if t_ascii in text or orig == target or any(k in t_ascii for k in kws):
++        return {"label": orig, "translated": False}  # already written in that language
++    q = _QUALIFIER_RE.search(orig)
++    qual = f"({_QUALIFIER.get(lang, 'path')} {q.group(2)})" if q else ""
++    rest = _QUALIFIER_RE.sub(" ", orig) if q else orig
++    kw_words = {w for k in kws for w in k.split()}
++    ids, lost = [], []
++    for tk in rest.replace("(", " ").replace(")", " ").split():
++        a = _ascii(tk)
++        if not a or all(w in kw_words or w in _FILLER for w in a.split()):
++            continue
++        if any(ch.isdigit() for ch in tk) or (len(tk) <= 4 and tk.isupper()) or len(a) == 1:
++            if tk not in target.split():
++                ids.append(tk)
++        else:
++            lost.append(tk)
++    label = " ".join([target] + ids + ([qual] if qual else []))
++    if lost:
++        label += f" ({orig})"
++    return {"label": label[:200], "translated": True}
++
++
+ def _center(box):
+     return [(box[0][i] + box[1][i]) / 2 for i in range(3)] if box else None
+ 
+@@ -462,6 +649,13 @@ def identify(store, project_id: str, lang: str = "fr") -> dict:
+             for li in items:
+                 if li["kind"] == "location" and li["code"] == it["location"] and it["code"] not in li["functions"]:
+                     li["functions"].append(it["code"])
++    for it in items:  # a project-specific function named after its object: its label in the person's language
++        if it["kind"] == "plant" and it["origin"] == "project" and it.get("object") and it["status"] == "new":
++            fl = function_label(it["object"]["name"], lang)
++            if fl["translated"]:
++                it["label"] = it["label_en"] = fl["label"]
++                it["justification"] = it["justification"][:-1] + f" ; libellé dans la langue de l'interface : « {fl['label']} »."
++                it["justification_en"] = it["justification_en"][:-1] + f"; label in the interface language: “{fl['label']}”."
+     items.sort(key=lambda i: (0 if i["kind"] == "location" else 1, (i.get("object") or i.get("source_object"))["index"]))
+     return {"scene": {k: v for k, v in scene.items() if k != "objects"}, "items": items,
+             "unrecognized": unrecognized[:200], "threshold": REF_THRESHOLD,
+diff --git a/tests/test_warehouse.py b/tests/test_warehouse.py
+index c0fd794..eb30a61 100644
+--- a/tests/test_warehouse.py
++++ b/tests/test_warehouse.py
+@@ -512,3 +512,30 @@ def test_identify_creates_the_locations_in_the_current_language(rig):
+     # the assistant's identify action carries the language too; an object already shown keeps its location
+     notes = W.validate_actions(store, pid, [{"op": "identify", "keys": ["location:0"], "lang": "es"}])
+     assert notes[0]["fr"] == "Compléter la localisation +WERKSTATT « Werkstatt », objet 3D « Atelier »"
++
++
++def test_project_specific_function_labels_follow_the_language_of_the_person():
++    from electra_backend.scene_identify import function_label as F
++
++    assert F("Pompe eau glacée P2 (voie B)", "en") == {"label": "Chilled water pump P2 (path B)", "translated": True}
++    assert F("Pompe eau glacée P2 (voie B)", "fr")["translated"] is False  # already French
++    assert F("Pompe eau glacée P2 (voie B)", "de")["label"] == "Kaltwasserpumpe P2 (Pfad B)"
++    assert F("Arrivée réseau HTA", "en")["label"] == "MV utility incomer"
++    assert F("Contrôle d'accès", "en")["label"] == "Access control"
++    assert F("Automate de supervision BMS", "en")["label"] == "BMS controller"
++    assert F("Chilled water pump P1 (path A)", "fr")["label"] == "Pompe eau glacée P1 (voie A)"
++    # words that cannot be translated are kept, in parentheses, with the original name
++    assert F("Skid pompe P1", "en")["label"] == "Pump P1 (Skid pompe P1)"
++    assert F("Tuyauterie", "en") == {"label": "Tuyauterie", "translated": False}  # not a kind of function
++
++
++def test_data_centre_places_are_named_in_the_language_of_the_person():
++    from electra_backend.scene_identify import location_label as L
++
++    assert L("Salle informatique", "en")["label"] == "Data hall"
++    assert L("Zone baies R01", "en")["label"] == "Rack row R01"
++    assert L("Zone GE extérieure", "en")["label"] == "Generator yard"
++    assert L("Local technique froid", "en")["label"] == "Cooling plant room"
++    assert L("TD critique A", "en") == {"label": "Critical distribution board A",
++                                       "code_base": "CRITICAL-DISTRIBUTION-BOARD-A", "translated": True}  # not cut at 24
++    assert L("TD critique A", "fr")["label"] == "TD critique A" and L("Data hall", "fr")["label"] == "Salle informatique"

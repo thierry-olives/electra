@@ -1,0 +1,266 @@
+<!doctype html>
+<!-- EtapX platform administration (tenancy.py, /platform/*): organisations, accounts and their
+     memberships, platform audit. Platform administrators only (the server redirects the others). -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EtapX — Plateforme</title>
+<script src="/i18n.js"></script>
+<script src="/version.js"></script>  <!-- product version (YY).nn.yy.zzzz, bottom left (version.py) -->
+<script src="/auth.js"></script>
+<style>
+:root { --bg: #f4f6f8; --panel: #fff; --line: #dde3ea; --ink: #1b2530; --soft: #5f6b78; --accent: #1a56db; --hover: #eef3fb; --err: #c0392b; --ok: #1d7a45; --red: #e30613; }
+:root[data-theme="dark"], :root[data-theme="etap"] { --bg: #12171d; --panel: #1b222b; --line: #2c3642; --ink: #e5eaf0; --soft: #95a2b0; --accent: #5b8def; --hover: #222b36; --err: #f87171; --ok: #4ade80; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); font: 13.5px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; align-items: center; gap: 14px; padding: 10px 18px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.logo { font-size: 22px; font-weight: 800; font-style: italic; color: var(--red); }
+header h1 { font-size: 16px; margin: 0; } header .sp { flex: 1; } header a { color: var(--accent); text-decoration: none; }
+nav.tabs { display: flex; gap: 4px; padding: 0 18px; background: var(--panel); border-bottom: 1px solid var(--line); }
+nav.tabs button { border: 0; background: none; padding: 10px 14px; font: inherit; color: var(--soft); cursor: pointer; border-bottom: 2px solid transparent; }
+nav.tabs button.on { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+main { padding: 18px; max-width: 1200px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 18px; }
+main.one { grid-template-columns: 1fr; }
+.box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.box h2 { font-size: 14px; margin: 0 0 10px; display: flex; justify-content: space-between; align-items: center; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--soft); padding: 6px 8px; border-bottom: 1px solid var(--line); }
+td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tbody tr { cursor: pointer; } tbody tr:hover, tbody tr.on { background: var(--hover); }
+.code { font-family: ui-monospace, Consolas, monospace; font-weight: 600; }
+.badge { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11.5px; border: 1px solid var(--line); color: var(--soft); margin: 1px 2px 1px 0; }
+.badge.ok { color: var(--ok); border-color: currentColor; } .badge.off { color: var(--err); border-color: currentColor; } .badge.adm { color: var(--accent); border-color: currentColor; }
+label { display: block; font-size: 12px; color: var(--soft); font-weight: 600; margin: 9px 0 3px; }
+label.chk { display: flex; gap: 7px; align-items: center; font-weight: 500; color: var(--ink); }
+input, select { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--ink); font: inherit; }
+label.chk input { width: auto; }
+.ms { border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; max-height: 260px; overflow: auto; }
+.ms .row { display: grid; grid-template-columns: 1fr 140px; gap: 8px; align-items: center; padding: 3px 0; }
+.ms select { padding: 3px 6px; }
+button { font: inherit; }
+.btn { padding: 7px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--ink); cursor: pointer; }
+.primary { padding: 7px 14px; border: 0; border-radius: 7px; background: var(--accent); color: #fff; cursor: pointer; font-weight: 600; }
+.actions { display: flex; gap: 8px; margin-top: 14px; }
+.msg { margin: 10px 0 0; font-size: 12.5px; } .msg.err { color: var(--err); } .msg.ok { color: var(--ok); }
+.hint { color: var(--soft); font-size: 12px; }
+[hidden] { display: none !important; }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header><span class="logo">etap</span><h1 id="h-title"></h1><span class="sp"></span><span class="hint" id="h-me"></span><a href="/" id="h-back"></a></header>
+<nav class="tabs"><button type="button" data-tab="orgs" class="on"></button><button type="button" data-tab="users"></button><button type="button" data-tab="requests"></button><button type="button" data-tab="audit"></button><button type="button" data-tab="settings"></button></nav>
+<main id="main"><section class="box" id="list"></section><aside class="box" id="sheet"></aside></main>
+<script src="/feedback.js"></script>
+<script>
+(function () {
+  const TXT = {
+    fr: { requests: "Demandes", shareIn: "Autoriser ses utilisateurs à ouvrir des projets partagés par d'autres organisations", shareOut: "Autoriser ses utilisateurs à partager des projets avec d'autres organisations",
+      title: "Administration de la plateforme", back: "← Retour à EtapX", orgs: "Organisations", users: "Comptes", audit: "Journal",
+      newOrg: "+ Organisation", newUser: "+ Compte", code: "Code", name: "Nom", status: "Statut", members: "Membres", email: "E-mail",
+      orgsOf: "Organisations", admin: "Admin. plateforme", password: "Mot de passe", passwordNew: "Nouveau mot de passe (vide = inchangé)",
+      save: "Enregistrer", create: "Créer", saved: "Enregistré.", active: "active", suspended: "suspendue", disabled: "désactivé", activeU: "actif",
+      role_admin: "Administrateur", role_member: "Membre", none: "— Aucun accès", pick: "Sélectionnez une ligne, ou créez-en une.",
+      orgHint: "Chaque organisation a sa propre base de données : ses utilisateurs ne voient que ses données.", codeHint: "2 à 32 caractères A-Z, 0-9, - et _ (non modifiable).",
+      userHint: "Un compte peut appartenir à plusieurs organisations ; il en choisit une à la connexion.", lastLogin: "Dernière connexion", at: "Date", who: "Qui", what: "Action", target: "Objet",
+      suspendWarn: "Suspendre une organisation ferme les sessions de ses utilisateurs." },
+    en: { requests: "Requests", shareIn: "Let its users open projects shared by other organisations", shareOut: "Let its users share projects with other organisations",
+      title: "Platform administration", back: "← Back to EtapX", orgs: "Organisations", users: "Accounts", audit: "Log",
+      newOrg: "+ Organisation", newUser: "+ Account", code: "Code", name: "Name", status: "Status", members: "Members", email: "E-mail",
+      orgsOf: "Organisations", admin: "Platform admin", password: "Password", passwordNew: "New password (empty = unchanged)",
+      save: "Save", create: "Create", saved: "Saved.", active: "active", suspended: "suspended", disabled: "disabled", activeU: "active",
+      role_admin: "Administrator", role_member: "Member", none: "— No access", pick: "Select a row, or create one.",
+      orgHint: "Each organisation has its own database: its users only see its data.", codeHint: "2 to 32 characters A-Z, 0-9, - and _ (cannot be changed).",
+      userHint: "An account may belong to several organisations; it picks one when signing in.", lastLogin: "Last sign-in", at: "Date", who: "Who", what: "Action", target: "Object",
+      suspendWarn: "Suspending an organisation ends its users' sessions." },
+    de: { requests: "Anfragen", shareIn: "Benutzern erlauben, von anderen Organisationen geteilte Projekte zu öffnen", shareOut: "Benutzern erlauben, Projekte mit anderen Organisationen zu teilen",
+      title: "Plattform-Verwaltung", back: "← Zurück zu EtapX", orgs: "Organisationen", users: "Konten", audit: "Protokoll",
+      newOrg: "+ Organisation", newUser: "+ Konto", code: "Code", name: "Name", status: "Status", members: "Mitglieder", email: "E-Mail",
+      orgsOf: "Organisationen", admin: "Plattform-Admin", password: "Passwort", passwordNew: "Neues Passwort (leer = unverändert)",
+      save: "Speichern", create: "Anlegen", saved: "Gespeichert.", active: "aktiv", suspended: "gesperrt", disabled: "deaktiviert", activeU: "aktiv",
+      role_admin: "Administrator", role_member: "Mitglied", none: "— Kein Zugriff", pick: "Wählen Sie eine Zeile oder legen Sie eine an.",
+      orgHint: "Jede Organisation hat ihre eigene Datenbank: ihre Benutzer sehen nur ihre Daten.", codeHint: "2 bis 32 Zeichen A-Z, 0-9, - und _ (nicht änderbar).",
+      userHint: "Ein Konto kann mehreren Organisationen angehören; bei der Anmeldung wird eine gewählt.", lastLogin: "Letzte Anmeldung", at: "Datum", who: "Wer", what: "Aktion", target: "Objekt",
+      suspendWarn: "Das Sperren einer Organisation beendet die Sitzungen ihrer Benutzer." },
+    es: { requests: "Solicitudes", shareIn: "Permitir que sus usuarios abran proyectos compartidos por otras organizaciones", shareOut: "Permitir que sus usuarios compartan proyectos con otras organizaciones",
+      title: "Administración de la plataforma", back: "← Volver a EtapX", orgs: "Organizaciones", users: "Cuentas", audit: "Registro",
+      newOrg: "+ Organización", newUser: "+ Cuenta", code: "Código", name: "Nombre", status: "Estado", members: "Miembros", email: "Correo",
+      orgsOf: "Organizaciones", admin: "Admin. plataforma", password: "Contraseña", passwordNew: "Nueva contraseña (vacío = sin cambio)",
+      save: "Guardar", create: "Crear", saved: "Guardado.", active: "activa", suspended: "suspendida", disabled: "desactivada", activeU: "activa",
+      role_admin: "Administrador", role_member: "Miembro", none: "— Sin acceso", pick: "Seleccione una fila o cree una.",
+      orgHint: "Cada organización tiene su propia base de datos: sus usuarios solo ven sus datos.", codeHint: "2 a 32 caracteres A-Z, 0-9, - y _ (no modificable).",
+      userHint: "Una cuenta puede pertenecer a varias organizaciones; elige una al iniciar sesión.", lastLogin: "Último acceso", at: "Fecha", who: "Quién", what: "Acción", target: "Objeto",
+      suspendWarn: "Suspender una organización cierra las sesiones de sus usuarios." },
+    it: { requests: "Richieste", shareIn: "Consenti ai suoi utenti di aprire progetti condivisi da altre organizzazioni", shareOut: "Consenti ai suoi utenti di condividere progetti con altre organizzazioni",
+      title: "Amministrazione della piattaforma", back: "← Torna a EtapX", orgs: "Organizzazioni", users: "Account", audit: "Registro",
+      newOrg: "+ Organizzazione", newUser: "+ Account", code: "Codice", name: "Nome", status: "Stato", members: "Membri", email: "E-mail",
+      orgsOf: "Organizzazioni", admin: "Admin. piattaforma", password: "Password", passwordNew: "Nuova password (vuoto = invariata)",
+      save: "Salva", create: "Crea", saved: "Salvato.", active: "attiva", suspended: "sospesa", disabled: "disattivato", activeU: "attivo",
+      role_admin: "Amministratore", role_member: "Membro", none: "— Nessun accesso", pick: "Seleziona una riga o creane una.",
+      orgHint: "Ogni organizzazione ha il proprio database: i suoi utenti vedono solo i suoi dati.", codeHint: "Da 2 a 32 caratteri A-Z, 0-9, - e _ (non modificabile).",
+      userHint: "Un account può appartenere a più organizzazioni; ne sceglie una all'accesso.", lastLogin: "Ultimo accesso", at: "Data", who: "Chi", what: "Azione", target: "Oggetto",
+      suspendWarn: "Sospendere un'organizzazione chiude le sessioni dei suoi utenti." },
+    ja: { requests: "要望・不具合", shareIn: "ユーザーが他の組織から共有されたプロジェクトを開けるようにする", shareOut: "ユーザーが他の組織とプロジェクトを共有できるようにする",
+      title: "プラットフォーム管理", back: "← EtapX に戻る", orgs: "組織", users: "アカウント", audit: "ログ",
+      newOrg: "+ 組織", newUser: "+ アカウント", code: "コード", name: "名前", status: "状態", members: "メンバー", email: "メール",
+      orgsOf: "組織", admin: "プラットフォーム管理者", password: "パスワード", passwordNew: "新しいパスワード（空欄 = 変更なし）",
+      save: "保存", create: "作成", saved: "保存しました。", active: "有効", suspended: "停止中", disabled: "無効", activeU: "有効",
+      role_admin: "管理者", role_member: "メンバー", none: "— アクセスなし", pick: "行を選択するか、新規作成してください。",
+      orgHint: "組織ごとに専用のデータベースがあり、ユーザーは自組織のデータのみ閲覧できます。", codeHint: "A-Z・0-9・-・_ の 2〜32 文字（変更不可）。",
+      userHint: "1 つのアカウントは複数の組織に所属でき、サインイン時に選択します。", lastLogin: "最終サインイン", at: "日時", who: "実行者", what: "操作", target: "対象",
+      suspendWarn: "組織を停止すると、そのユーザーのセッションは終了します。" },
+    zh: { requests: "需求与缺陷", shareIn: "允许其用户打开其他组织共享的项目", shareOut: "允许其用户与其他组织共享项目",
+      title: "平台管理", back: "← 返回 EtapX", orgs: "组织", users: "账户", audit: "日志",
+      newOrg: "+ 组织", newUser: "+ 账户", code: "代码", name: "名称", status: "状态", members: "成员", email: "电子邮件",
+      orgsOf: "组织", admin: "平台管理员", password: "密码", passwordNew: "新密码（留空 = 不变）",
+      save: "保存", create: "创建", saved: "已保存。", active: "有效", suspended: "已暂停", disabled: "已停用", activeU: "有效",
+      role_admin: "管理员", role_member: "成员", none: "— 无访问权限", pick: "选择一行，或新建。",
+      orgHint: "每个组织拥有自己的数据库：其用户只能看到本组织的数据。", codeHint: "2 至 32 个字符 A-Z、0-9、- 和 _（不可修改）。",
+      userHint: "一个账户可属于多个组织；登录时选择其一。", lastLogin: "最后登录", at: "时间", who: "操作人", what: "操作", target: "对象",
+      suspendWarn: "暂停组织将结束其用户的会话。" },
+  };
+  for (const [l, d] of Object.entries({"fr": {"settings": "Paramètres", "plan": "Formule", "trial": "Essai", "subscribed": "Abonnée", "trialEnds": "Fin de l'essai", "daysLeft": "{n} j restants", "ended": "terminé", "extend": "Prolonger l'essai de (jours, à partir d'aujourd'hui)", "planHint": "Un essai terminé laisse les données consultables ; toute modification est refusée jusqu'à prolongation ou abonnement.", "signup": "Inscription en libre-service (essai gratuit depuis la page de connexion)", "signupEnv": "Activée par la variable d'environnement ETAPX_SELF_SIGNUP.", "trialDays": "Durée de l'essai (jours)", "settingsHint": "Une organisation créée par inscription est en essai ; son premier compte en est l'administrateur et invite ses collègues.", "mail": "Serveur d'e-mail", "mailOn": "configuré : les invitations partent par e-mail", "mailOff": "non configuré (ETAPX_SMTP_HOST) : les liens d'invitation sont à copier"}, "en": {"settings": "Settings", "plan": "Plan", "trial": "Trial", "subscribed": "Subscribed", "trialEnds": "Trial ends", "daysLeft": "{n} d left", "ended": "ended", "extend": "Extend the trial by (days, from today)", "planHint": "An ended trial keeps the data readable; every change is refused until it is extended or subscribed.", "signup": "Self-service sign-up (free trial from the sign-in page)", "signupEnv": "Turned on by the environment variable ETAPX_SELF_SIGNUP.", "trialDays": "Trial length (days)", "settingsHint": "An organisation created by sign-up is on trial; its first account is its administrator and invites colleagues.", "mail": "E-mail server", "mailOn": "configured: invitations are e-mailed", "mailOff": "not configured (ETAPX_SMTP_HOST): invitation links are copied by hand"}, "de": {"settings": "Einstellungen", "plan": "Tarif", "trial": "Test", "subscribed": "Abonniert", "trialEnds": "Testende", "daysLeft": "noch {n} T", "ended": "beendet", "extend": "Test verlängern um (Tage, ab heute)", "planHint": "Ein beendeter Test lässt die Daten lesbar; jede Änderung wird bis zur Verlängerung oder zum Abonnement abgelehnt.", "signup": "Selbstregistrierung (kostenloser Test über die Anmeldeseite)", "signupEnv": "Durch die Umgebungsvariable ETAPX_SELF_SIGNUP aktiviert.", "trialDays": "Testdauer (Tage)", "settingsHint": "Eine per Registrierung angelegte Organisation ist im Test; ihr erstes Konto ist Administrator und lädt Kollegen ein.", "mail": "E-Mail-Server", "mailOn": "konfiguriert: Einladungen werden per E-Mail versendet", "mailOff": "nicht konfiguriert (ETAPX_SMTP_HOST): Einladungslinks werden kopiert"}, "es": {"settings": "Ajustes", "plan": "Plan", "trial": "Prueba", "subscribed": "Suscrita", "trialEnds": "Fin de la prueba", "daysLeft": "quedan {n} d", "ended": "terminada", "extend": "Prolongar la prueba (días, desde hoy)", "planHint": "Una prueba terminada deja los datos consultables; toda modificación se rechaza hasta prolongarla o suscribirse.", "signup": "Registro libre (prueba gratuita desde la página de acceso)", "signupEnv": "Activado por la variable de entorno ETAPX_SELF_SIGNUP.", "trialDays": "Duración de la prueba (días)", "settingsHint": "Una organización creada por registro está en prueba; su primera cuenta es la administradora e invita a sus colegas.", "mail": "Servidor de correo", "mailOn": "configurado: las invitaciones se envían por correo", "mailOff": "no configurado (ETAPX_SMTP_HOST): los enlaces se copian a mano"}, "it": {"settings": "Impostazioni", "plan": "Piano", "trial": "Prova", "subscribed": "Abbonata", "trialEnds": "Fine prova", "daysLeft": "{n} g rimasti", "ended": "terminata", "extend": "Prolunga la prova di (giorni, da oggi)", "planHint": "Una prova terminata lascia i dati consultabili; ogni modifica è rifiutata fino a proroga o abbonamento.", "signup": "Registrazione self-service (prova gratuita dalla pagina di accesso)", "signupEnv": "Attivata dalla variabile d'ambiente ETAPX_SELF_SIGNUP.", "trialDays": "Durata della prova (giorni)", "settingsHint": "Un'organizzazione creata tramite registrazione è in prova; il primo account ne è l'amministratore e invita i colleghi.", "mail": "Server e-mail", "mailOn": "configurato: gli inviti partono per e-mail", "mailOff": "non configurato (ETAPX_SMTP_HOST): i link vanno copiati a mano"}, "ja": {"settings": "設定", "plan": "プラン", "trial": "トライアル", "subscribed": "契約済み", "trialEnds": "トライアル終了日", "daysLeft": "残り {n} 日", "ended": "終了", "extend": "トライアル延長（今日からの日数）", "planHint": "終了したトライアルのデータは閲覧可能です。延長または契約まで変更は拒否されます。", "signup": "セルフサインアップ（サインインページから無料トライアル）", "signupEnv": "環境変数 ETAPX_SELF_SIGNUP により有効。", "trialDays": "トライアル期間（日）", "settingsHint": "サインアップで作成された組織はトライアル中です。最初のアカウントが管理者となり同僚を招待します。", "mail": "メールサーバー", "mailOn": "設定済み：招待はメールで送信されます", "mailOff": "未設定（ETAPX_SMTP_HOST）：招待リンクは手動でコピーします"}, "zh": {"settings": "设置", "plan": "方案", "trial": "试用", "subscribed": "已订阅", "trialEnds": "试用结束", "daysLeft": "剩 {n} 天", "ended": "已结束", "extend": "延长试用（天，自今日起）", "planHint": "试用结束后数据仍可查看；在延长或订阅之前，所有修改都会被拒绝。", "signup": "自助注册（从登录页面免费试用）", "signupEnv": "已由环境变量 ETAPX_SELF_SIGNUP 启用。", "trialDays": "试用期（天）", "settingsHint": "通过注册创建的组织处于试用期；其第一个账户为管理员并邀请同事。", "mail": "邮件服务器", "mailOn": "已配置：邀请通过电子邮件发送", "mailOff": "未配置（ETAPX_SMTP_HOST）：邀请链接需手动复制"}})) Object.assign(TXT[l], d);
+  const lang = () => (typeof PREFS !== "undefined" && TXT[PREFS.lang] ? PREFS.lang : "fr");
+  const T = (k) => (TXT[lang()] || TXT.en)[k] || TXT.en[k] || k;
+  const $ = (id) => document.getElementById(id);
+  const h = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const when = (ts) => (ts ? new Date(ts * 1000).toLocaleString(typeof currentLocale === "function" ? currentLocale() : undefined) : "—");
+  const S = { tab: "orgs", orgs: [], users: [], audit: [], sel: null, settings: null };
+  const fmtT = (k, p) => T(k).replace(/\{(\w+)\}/g, (m, n) => (p[n] == null ? m : p[n]));
+  const planBadge = (o) => o.plan === "trial" ? `<span class="badge ${o.read_only ? "off" : ""}">${h(T("trial"))} · ${h(o.read_only ? T("ended") : fmtT("daysLeft", { n: o.trial_days_left }))}</span>`
+    : `<span class="badge ok">${h(T("subscribed"))}</span>`;
+  async function api(method, url, body) {
+    const r = await fetch(url, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+    const j = await r.json().catch(() => ({}));
+    if (!j.ok) throw new Error((j.errors && j.errors[0] && j.errors[0].message) || `HTTP ${r.status}`);
+    return j;
+  }
+  async function load() {
+    const [o, u] = await Promise.all([api("GET", "/platform/orgs"), api("GET", "/platform/users")]);
+    S.orgs = o.orgs; S.users = u.users;
+    if (S.tab === "audit") S.audit = (await api("GET", "/platform/audit")).entries;
+    if (S.tab === "settings") S.settings = (await api("GET", "/platform/settings")).settings;
+  }
+  function chrome() {
+    document.documentElement.lang = lang();
+    $("h-title").textContent = T("title"); $("h-back").textContent = T("back");
+    const me = window.ELECTRA_SESSION;
+    $("h-me").textContent = me ? `${me.user.name || me.user.email} · ${me.org.name}` : "";
+    document.querySelectorAll("[data-tab]").forEach((b) => { b.textContent = T(b.dataset.tab); b.classList.toggle("on", b.dataset.tab === S.tab); });
+    $("main").classList.toggle("one", S.tab === "audit" || S.tab === "settings");
+  }
+  const badgeSt = (s, user) => `<span class="badge ${s === "active" ? "ok" : "off"}">${h(T(user ? (s === "active" ? "activeU" : s) : s))}</span>`;
+  function renderList() {
+    const L = $("list");
+    if (S.tab === "orgs") {
+      L.innerHTML = `<h2>${h(T("orgs"))}<button type="button" class="primary" id="new">${h(T("newOrg"))}</button></h2><p class="hint">${h(T("orgHint"))}</p>
+        <table><thead><tr><th>${h(T("code"))}</th><th>${h(T("name"))}</th><th>${h(T("status"))}</th><th>${h(T("plan"))}</th><th>${h(T("members"))}</th></tr></thead><tbody>
+        ${S.orgs.map((o) => `<tr data-id="${h(o.id)}" class="${S.sel === o.id ? "on" : ""}"><td class="code">${h(o.code)}</td><td>${h(o.name)}</td><td>${badgeSt(o.status)}</td><td>${planBadge(o)}</td><td>${o.members}</td></tr>`).join("")}</tbody></table>`;
+    } else if (S.tab === "users") {
+      L.innerHTML = `<h2>${h(T("users"))}<button type="button" class="primary" id="new">${h(T("newUser"))}</button></h2><p class="hint">${h(T("userHint"))}</p>
+        <table><thead><tr><th>${h(T("name"))}</th><th>${h(T("email"))}</th><th>${h(T("orgsOf"))}</th><th>${h(T("status"))}</th></tr></thead><tbody>
+        ${S.users.map((u) => `<tr data-id="${h(u.id)}" class="${S.sel === u.id ? "on" : ""}"><td>${h(u.name || "—")}${u.platform_admin ? ` <span class="badge adm">${h(T("admin"))}</span>` : ""}</td><td>${h(u.email)}</td>
+          <td>${u.memberships.map((m) => `<span class="badge">${h(m.code)} · ${h(T("role_" + m.role))}</span>`).join("") || "—"}</td><td>${badgeSt(u.status, true)}</td></tr>`).join("")}</tbody></table>`;
+    } else if (S.tab === "settings") {
+      const st = S.settings || {};
+      L.innerHTML = `<h2>${h(T("settings"))}</h2><p class="hint">${h(T("settingsHint"))}</p>
+        <label class="chk"><input type="checkbox" id="s-signup"${st.signup_enabled ? " checked" : ""}${st.signup_forced_by_env ? " disabled" : ""}> ${h(T("signup"))}</label>
+        ${st.signup_forced_by_env ? `<p class="hint">${h(T("signupEnv"))}</p>` : ""}
+        <label>${h(T("trialDays"))}</label><input type="number" id="s-days" min="1" max="365" value="${h(st.trial_days || 30)}" style="max-width:120px">
+        <p class="hint">${h(T("mail"))} : ${h(st.mail_configured ? T("mailOn") : T("mailOff"))}</p>
+        <div class="actions"><button type="button" class="primary" id="s-go">${h(T("save"))}</button></div><p class="msg" id="msg"></p>`;
+      $("s-go").onclick = async () => {
+        try { S.settings = (await api("POST", "/platform/settings", { signup_enabled: $("s-signup").checked, trial_days: +$("s-days").value })).settings; render(); msg(T("saved"), true); }
+        catch (x) { msg(x.message); }
+      };
+      return;
+    } else {
+      L.innerHTML = `<h2>${h(T("audit"))}</h2><table><thead><tr><th>${h(T("at"))}</th><th>${h(T("who"))}</th><th>${h(T("what"))}</th><th>${h(T("target"))}</th></tr></thead><tbody>
+        ${S.audit.map((a) => `<tr><td>${h(when(a.at))}</td><td>${h(a.actor || "—")}</td><td class="code">${h(a.action)}</td><td>${h(a.target)}</td></tr>`).join("")}</tbody></table>`;
+      return;
+    }
+    L.querySelectorAll("tr[data-id]").forEach((tr) => { tr.onclick = () => { S.sel = tr.dataset.id; render(); }; });
+    $("new").onclick = () => { S.sel = "new"; render(); };
+  }
+  function msg(text, ok) { const m = $("msg"); if (m) { m.className = "msg " + (ok ? "ok" : "err"); m.textContent = text; } }
+  function renderSheet() {
+    const B = $("sheet");
+    B.hidden = S.tab === "audit" || S.tab === "settings";
+    if (B.hidden) return;
+    if (!S.sel) { B.innerHTML = `<p class="hint">${h(T("pick"))}</p>`; return; }
+    if (S.tab === "orgs") {
+      const o = S.orgs.find((x) => x.id === S.sel) || { code: "", name: "", status: "active" };
+      const isNew = S.sel === "new";
+      B.innerHTML = `<h2>${h(isNew ? T("newOrg") : o.name)}</h2>
+        <label>${h(T("code"))}</label><input id="o-code" value="${h(o.code)}" maxlength="32"${isNew ? "" : " disabled"}><p class="hint">${h(T("codeHint"))}</p>
+        <label>${h(T("name"))}</label><input id="o-name" value="${h(o.name)}" maxlength="120">
+        <label class="chk"><input type="checkbox" id="o-share"${o.share_out === false ? "" : " checked"}> ${h(T("shareOut"))}</label>
+        <label class="chk"><input type="checkbox" id="o-share-in"${o.share_in === false ? "" : " checked"}> ${h(T("shareIn"))}</label>
+        ${isNew ? "" : `<label>${h(T("plan"))}</label><select id="o-plan">${["subscribed", "trial"].map((p) => `<option value="${p}"${(o.plan || "subscribed") === p ? " selected" : ""}>${h(T(p))}</option>`).join("")}</select>
+          ${o.plan === "trial" ? `<p class="hint">${h(T("trialEnds"))} : ${h(o.trial_ends ? new Date(o.trial_ends * 1000).toLocaleDateString() : "—")} ${planBadge(o)}</p>` : ""}
+          <label>${h(T("extend"))}</label><input type="number" id="o-extend" min="1" max="365" placeholder="30" style="max-width:120px"><p class="hint">${h(T("planHint"))}</p>`}
+        ${isNew ? "" : `<label>${h(T("status"))}</label><select id="o-status">${["active", "suspended"].map((s) => `<option value="${s}"${o.status === s ? " selected" : ""}>${h(T(s))}</option>`).join("")}</select><p class="hint">${h(T("suspendWarn"))}</p>`}
+        <div class="actions"><button type="button" class="primary" id="go">${h(T(isNew ? "create" : "save"))}</button></div><p class="msg" id="msg"></p>`;
+      $("go").onclick = async () => {
+        try {
+          const r = isNew ? await api("POST", "/platform/orgs", { code: $("o-code").value, name: $("o-name").value, share_out: $("o-share").checked, share_in: $("o-share-in").checked })
+            : await api("POST", `/platform/orgs/${S.sel}`, Object.assign({ name: $("o-name").value, status: $("o-status").value, share_out: $("o-share").checked, share_in: $("o-share-in").checked,
+                plan: $("o-plan").value }, $("o-extend").value ? { plan: "trial", trial_days: +$("o-extend").value } : {}));
+          S.sel = r.org.id; await load(); render(); msg(T("saved"), true);
+        } catch (x) { msg(x.message); }
+      };
+      return;
+    }
+    const u = S.users.find((x) => x.id === S.sel) || { email: "", name: "", status: "active", platform_admin: false, memberships: [] };
+    const isNew = S.sel === "new";
+    const roleOf = (oid) => (u.memberships.find((m) => m.org_id === oid) || {}).role || "";
+    B.innerHTML = `<h2>${h(isNew ? T("newUser") : (u.name || u.email))}</h2>
+      <label>${h(T("email"))}</label><input id="u-email" type="email" value="${h(u.email)}"${isNew ? "" : " disabled"}>
+      <label>${h(T("name"))}</label><input id="u-name" value="${h(u.name)}" maxlength="120">
+      <label>${h(isNew ? T("password") : T("passwordNew"))}</label><input id="u-pwd" type="password" autocomplete="new-password" minlength="8">
+      ${isNew ? "" : `<label>${h(T("status"))}</label><select id="u-status">${["active", "disabled"].map((s) => `<option value="${s}"${u.status === s ? " selected" : ""}>${h(T(s === "active" ? "activeU" : s))}</option>`).join("")}</select>
+        <p class="hint">${h(T("lastLogin"))} : ${h(when(u.last_login))}</p>`}
+      <label class="chk"><input type="checkbox" id="u-admin"${u.platform_admin ? " checked" : ""}> ${h(T("admin"))}</label>
+      <label>${h(T("orgsOf"))}</label><div class="ms">${S.orgs.map((o) => `<div class="row"><span>${h(o.name)} <span class="hint code">${h(o.code)}</span></span>
+        <select data-org="${h(o.id)}"><option value="">${h(T("none"))}</option>${["member", "admin"].map((r) => `<option value="${r}"${roleOf(o.id) === r ? " selected" : ""}>${h(T("role_" + r))}</option>`).join("")}</select></div>`).join("")}</div>
+      <div class="actions"><button type="button" class="primary" id="go">${h(T(isNew ? "create" : "save"))}</button></div><p class="msg" id="msg"></p>`;
+    $("go").onclick = async () => {
+      const memberships = [...B.querySelectorAll("[data-org]")].filter((s) => s.value).map((s) => ({ org_id: s.dataset.org, role: s.value }));
+      const body = { name: $("u-name").value, platform_admin: $("u-admin").checked, memberships };
+      if ($("u-pwd").value) body.password = $("u-pwd").value;
+      try {
+        const r = isNew ? await api("POST", "/platform/users", Object.assign(body, { email: $("u-email").value }))
+          : await api("POST", `/platform/users/${S.sel}`, Object.assign(body, { status: $("u-status").value }));
+        S.sel = r.user.id; await load(); render(); msg(T("saved"), true);
+      } catch (x) { msg(x.message); }
+    };
+  }
+  let fbView = null;  // the requests of the collaborative space (feedback.js, administrator mode)
+  function render() {
+    chrome();
+    if (S.tab === "requests") {
+      $("main").classList.remove("one");
+      $("main").style.gridTemplateColumns = "minmax(0, 1fr) 440px";
+      $("sheet").hidden = false;
+      if (!fbView) fbView = window.EtapXFeedback.mount($("list"), $("sheet"), { admin: true }); else fbView.render();
+      return;
+    }
+    fbView = null;
+    $("main").style.gridTemplateColumns = "";
+    renderList(); renderSheet();
+  }
+  document.querySelectorAll("[data-tab]").forEach((b) => { b.onclick = async () => { S.tab = b.dataset.tab; S.sel = null; await load(); render(); }; });
+  // another tab (EtapX) writes localStorage all the time: re-draw only when the language changes (a form being typed stays)
+  window.addEventListener("storage", (e) => {
+    if (e.key !== PREF_KEY) return;
+    const before = lang();
+    try { Object.assign(PREFS, JSON.parse(localStorage.getItem(PREF_KEY) || "{}")); } catch (x) { /* none */ }
+    if (lang() !== before) render();
+  });
+  if (/^#requests/.test(location.hash)) S.tab = "requests";
+  load().then(render).catch((x) => { $("list").textContent = x.message; });
+})();
+</script>
+</body>
+</html>

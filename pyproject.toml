@@ -1,0 +1,8 @@
+[project]
+name = "electra-backend"
+version = "0.3.0"
+description = "Command/Revision pipeline + persistence + DRC over qet_parser (Electra Backend Agent)"
+requires-python = ">=3.9"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

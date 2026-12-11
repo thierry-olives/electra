@@ -1,0 +1,245 @@
+<project title="qet_features" version="0.100.0">
+    <properties>
+        <property show="1" name="client">ETAP</property>
+        <property show="1" name="savedfilename">qet_features</property>
+    </properties>
+    <newdiagrams>
+        <border rows="8" cols="17" rowsize="80" colsize="60" displaycols="true" displayrows="true"/>
+        <inset title="" author="ETAP" date="null" folio="%id" plant="" locmach="" indexrev="A" version="" filename="" auto_page_num=""/>
+        <conductors type="multi" num="" formula="" function="" tension_protocol="" conductor_color="" conductor_section=""/>
+        <report label="%f-%l%c"/>
+        <xrefs>
+            <xref type="coil" displayhas="contacts" snapto="bottom" showpowerctc="false" master_label="%f-%l%c" slave_label="(%f-%l%c)" offset="0" xrefpos="AlignBaseline" powerprefix="" delayprefix="" switchprefix=""/>
+        </xrefs>
+        <conductors_autonums current_autonum="Wire" freeze_new_conductors="false">
+            <conductor_autonum title="Wire" formula="%f%seqt_1">
+                <part type="idfolio" value="" increase="1"/>
+                <part type="ten" value="1" increase="1"/>
+            </conductor_autonum>
+        </conductors_autonums>
+        <element_autonums current_autonum="Equipment" freeze_new_elements="false">
+            <element_autonum title="Equipment" formula="%prefix%sequ_1">
+                <part type="elementprefix" value="" increase="1"/>
+                <part type="unit" value="10" increase="1"/>
+            </element_autonum>
+        </element_autonums>
+    </newdiagrams>
+    <titleblocktemplates>
+        <titleblocktemplate name="custom"><information>kept verbatim</information></titleblocktemplate>
+    </titleblocktemplates>
+    <diagram title="Commande" order="1" cols="17" rows="8" colsize="60" rowsize="80" folio="%id" author="TO" date="20260928" plant="=A1" locmach="+CAB1" indexrev="A" displaycols="true" displayrows="true">
+        <defaultconductor type="multi"/>
+        <properties>
+            <property show="1" name="checked_by">QA</property>
+        </properties>
+        <inputs>
+            <input x="400" y="400" text="Armoire principale" rotation="0" font="Sans,9"/>
+        </inputs>
+        <elements>
+            <element type="embed://import/demo/bouton.elmt" uuid="{s1-0000-0000-0000-000000000001}" x="100" y="65" z="0" orientation="0" prefix="S" freezeLabel="false">
+                <terminals>
+                    <terminal id="0" name="" number="" x="0" y="-16" orientation="0" nameHidden="0"/>
+                    <terminal id="1" name="" number="" x="0" y="16" orientation="2" nameHidden="0"/>
+                </terminals>
+                <elementInformations>
+                    <elementInformation show="1" name="label">S1</elementInformation>
+                    <elementInformation show="1" name="manufacturer">Schneider</elementInformation>
+                    <elementInformation show="1" name="manufacturer_reference">XB4BA31</elementInformation>
+                    <elementInformation show="1" name="designation">Bouton poussoir vert</elementInformation>
+                </elementInformations>
+            </element>
+            <element type="embed://import/demo/bobine.elmt" uuid="{k1-0000-0000-0000-000000000002}" x="100" y="145" z="0" orientation="0" prefix="K" freezeLabel="false">
+                <terminals>
+                    <terminal id="2" name="A1" number="" x="0" y="-16" orientation="0" nameHidden="0"/>
+                    <terminal id="3" name="A2" number="" x="0" y="16" orientation="2" nameHidden="0"/>
+                </terminals>
+                <elementInformations>
+                    <elementInformation show="1" name="label">K1</elementInformation>
+                    <elementInformation show="1" name="manufacturer">Schneider</elementInformation>
+                    <elementInformation show="1" name="manufacturer_reference">LC1D09</elementInformation>
+                    <elementInformation show="1" name="auxiliary1">bloc aux</elementInformation>
+                    <elementInformation show="1" name="manufacturer_reference_auxiliary1">LADN11</elementInformation>
+                    <elementInformation show="1" name="manufacturer_auxiliary1">Schneider</elementInformation>
+                </elementInformations>
+                <links_uuids>
+                    <link_uuid uuid="{c1-0000-0000-0000-000000000005}"/>
+                </links_uuids>
+            </element>
+            <element type="embed://import/demo/renvoi_suivant.elmt" uuid="{r1-0000-0000-0000-000000000003}" x="400" y="145" z="0" orientation="0" prefix="" freezeLabel="false">
+                <terminals>
+                    <terminal id="4" name="" number="" x="0" y="-16" orientation="0" nameHidden="0"/>
+                </terminals>
+                <elementInformations>
+                    <elementInformation show="1" name="function">24V</elementInformation>
+                </elementInformations>
+                <links_uuids>
+                    <link_uuid uuid="{r2-0000-0000-0000-000000000004}"/>
+                </links_uuids>
+            </element>
+            <element type="embed://import/demo/borne.elmt" uuid="{x1-0000-0000-0000-000000000007}" x="250" y="300" z="0" orientation="0" prefix="X" freezeLabel="false">
+                <terminals>
+                    <terminal id="5" name="" number="" x="0" y="-16" orientation="0" nameHidden="0"/>
+                    <terminal id="6" name="" number="" x="0" y="16" orientation="2" nameHidden="0"/>
+                </terminals>
+                <elementInformations>
+                    <elementInformation show="1" name="label">X1:1</elementInformation>
+                </elementInformations>
+            </element>
+        </elements>
+        <conductors>
+            <conductor terminal1="1" terminal2="2" type="multi" num="1" cable="" function="" tension_protocol="24V DC" conductor_color="" conductor_section="0.75" freezeLabel="false">
+                <segment length="40" orientation="vertical"/>
+            </conductor>
+            <conductor element1="{k1-0000-0000-0000-000000000002}" terminal1="{bb000000-0000-0000-0000-00000000a002}" element2="{r1-0000-0000-0000-000000000003}" terminal2="{rr000000-0000-0000-0000-00000000r001}" type="multi" num="" cable="" freezeLabel="false">
+                <segment length="20" orientation="vertical"/>
+                <segment length="300" orientation="horizontal"/>
+                <segment length="-60" orientation="vertical"/>
+            </conductor>
+        </conductors>
+    </diagram>
+    <diagram title="Signalisation" order="2" cols="17" rows="8" colsize="60" rowsize="80" folio="%id" author="TO" date="20260928" plant="=A1" locmach="+CAB1" indexrev="A">
+        <defaultconductor type="multi"/>
+        <elements>
+            <element type="embed://import/demo/renvoi_precedent.elmt" uuid="{r2-0000-0000-0000-000000000004}" x="100" y="105" z="0" orientation="0" prefix="" freezeLabel="false">
+                <terminals>
+                    <terminal id="0" name="" number="" x="0" y="16" orientation="2" nameHidden="0"/>
+                </terminals>
+                <links_uuids>
+                    <link_uuid uuid="{r1-0000-0000-0000-000000000003}"/>
+                </links_uuids>
+            </element>
+            <element type="embed://import/demo/contact_no.elmt" uuid="{c1-0000-0000-0000-000000000005}" x="200" y="185" z="0" orientation="0" prefix="" freezeLabel="false">
+                <terminals>
+                    <terminal id="1" name="13" number="" x="0" y="-16" orientation="0" nameHidden="0"/>
+                    <terminal id="2" name="14" number="" x="0" y="16" orientation="2" nameHidden="0"/>
+                </terminals>
+                <links_uuids>
+                    <link_uuid uuid="{k1-0000-0000-0000-000000000002}"/>
+                </links_uuids>
+            </element>
+            <element type="embed://import/demo/voyant.elmt" uuid="{h1-0000-0000-0000-000000000006}" x="200" y="345" z="0" orientation="0" prefix="H" freezeLabel="false">
+                <terminals>
+                    <terminal id="3" name="X1" number="" x="0" y="-16" orientation="0" nameHidden="0"/>
+                    <terminal id="4" name="X2" number="" x="0" y="16" orientation="2" nameHidden="0"/>
+                </terminals>
+                <elementInformations>
+                    <elementInformation show="1" name="label">H1</elementInformation>
+                    <elementInformation show="1" name="manufacturer">Schneider</elementInformation>
+                    <elementInformation show="1" name="manufacturer_reference">XB4BVB3</elementInformation>
+                    <elementInformation show="1" name="quantity">2</elementInformation>
+                </elementInformations>
+            </element>
+            <element type="embed://import/demo/borne.elmt" uuid="{x2-0000-0000-0000-000000000008}" x="400" y="345" z="0" orientation="0" prefix="X" freezeLabel="false">
+                <terminals>
+                    <terminal id="5" name="" number="" x="0" y="-16" orientation="0" nameHidden="0"/>
+                    <terminal id="6" name="" number="" x="0" y="16" orientation="2" nameHidden="0"/>
+                </terminals>
+                <elementInformations>
+                    <elementInformation show="1" name="label">X1:2</elementInformation>
+                </elementInformations>
+            </element>
+        </elements>
+        <conductors>
+            <conductor terminal1="0" terminal2="1" type="multi" num="2" cable="" freezeLabel="false"/>
+            <conductor terminal1="2" terminal2="3" type="multi" num="3" cable="W1" conductor_section="1.5" freezeLabel="false"/>
+            <conductor terminal1="4" terminal2="5" type="multi" num="3" cable="" freezeLabel="false"/>
+        </conductors>
+    </diagram>
+    <collection>
+        <category name="import">
+            <category name="demo">
+                <element name="bouton.elmt">
+                    <definition type="element" link_type="simple" width="30" height="50" hotspot_x="15" hotspot_y="25" version="0.100">
+                        <names><name lang="fr">Bouton poussoir NO</name><name lang="en">Push button NO</name></names>
+                        <elementInformations><elementInformation name="designation" show="1">Bouton</elementInformation></elementInformations>
+                        <description>
+                            <line x1="0" y1="-20" x2="0" y2="-8" style="line-style:normal;line-weight:normal;filling:none;color:black"/>
+                            <line x1="0" y1="-8" x2="8" y2="8" style="line-style:normal;line-weight:normal;filling:none;color:black"/>
+                            <line x1="0" y1="8" x2="0" y2="20" style="line-style:normal;line-weight:normal;filling:none;color:black"/>
+                            <terminal x="0" y="-20" orientation="n" uuid="{aa000000-0000-0000-0000-00000000s001}" name="" type="Generic"/>
+                            <terminal x="0" y="20" orientation="s" uuid="{aa000000-0000-0000-0000-00000000s002}" name="" type="Generic"/>
+                        </description>
+                    </definition>
+                </element>
+                <element name="bobine.elmt">
+                    <definition type="element" link_type="master" width="30" height="50" hotspot_x="15" hotspot_y="25" version="0.100">
+                        <names><name lang="fr">Bobine</name><name lang="en">Coil</name></names>
+                        <kindInformations><kindInformation name="type" show="1">coil</kindInformation></kindInformations>
+                        <description>
+                            <rect x="-10" y="-8" width="20" height="16" style="line-style:normal;line-weight:normal;filling:none;color:black"/>
+                            <line x1="0" y1="-20" x2="0" y2="-8" style="line-style:normal;line-weight:normal;filling:none;color:black"/>
+                            <line x1="0" y1="8" x2="0" y2="20" style="line-style:normal;line-weight:normal;filling:none;color:black"/>
+                            <terminal x="0" y="-20" orientation="n" uuid="{bb000000-0000-0000-0000-00000000a001}" name="A1" type="Generic"/>
+                            <terminal x="0" y="20" orientation="s" uuid="{bb000000-0000-0000-0000-00000000a002}" name="A2" type="Generic"/>
+                        </description>
+                    </definition>
+                </element>
+                <element name="contact_no.elmt">
+                    <definition type="element" link_type="slave" width="30" height="50" hotspot_x="15" hotspot_y="25" version="0.100">
+                        <names><name lang="fr">Contact NO</name></names>
+                        <kindInformations>
+                            <kindInformation name="type" show="1">simple</kindInformation>
+                            <kindInformation name="state" show="1">NO</kindInformation>
+                            <kindInformation name="number" show="1">1</kindInformation>
+                        </kindInformations>
+                        <description>
+                            <line x1="0" y1="-20" x2="0" y2="-8" style="line-style:normal;line-weight:normal;filling:none;color:black"/>
+                            <line x1="0" y1="-8" x2="8" y2="8" style="line-style:normal;line-weight:normal;filling:none;color:black"/>
+                            <line x1="0" y1="8" x2="0" y2="20" style="line-style:normal;line-weight:normal;filling:none;color:black"/>
+                            <terminal x="0" y="-20" orientation="n" uuid="{cc000000-0000-0000-0000-00000000c013}" name="13" type="Generic"/>
+                            <terminal x="0" y="20" orientation="s" uuid="{cc000000-0000-0000-0000-00000000c014}" name="14" type="Generic"/>
+                        </description>
+                    </definition>
+                </element>
+                <element name="renvoi_suivant.elmt">
+                    <definition type="element" link_type="next_report" width="30" height="20" hotspot_x="15" hotspot_y="10" version="0.100">
+                        <names><name lang="fr">Renvoi folio suivant</name></names>
+                        <description>
+                            <polygon x1="-10" y1="-10" x2="10" y2="0" x3="-10" y3="10" style="line-style:normal;line-weight:normal;filling:black;color:black"/>
+                            <terminal x="0" y="-20" orientation="n" uuid="{rr000000-0000-0000-0000-00000000r001}" name="" type="Generic"/>
+                        </description>
+                    </definition>
+                </element>
+                <element name="renvoi_precedent.elmt">
+                    <definition type="element" link_type="previous_report" width="30" height="20" hotspot_x="15" hotspot_y="10" version="0.100">
+                        <names><name lang="fr">Renvoi folio précédent</name></names>
+                        <description>
+                            <polygon x1="-10" y1="-10" x2="10" y2="0" x3="-10" y3="10" style="line-style:normal;line-weight:normal;filling:none;color:black"/>
+                            <terminal x="0" y="20" orientation="s" uuid="{rr000000-0000-0000-0000-00000000r002}" name="" type="Generic"/>
+                        </description>
+                    </definition>
+                </element>
+                <element name="voyant.elmt">
+                    <definition type="element" link_type="simple" width="30" height="50" hotspot_x="15" hotspot_y="25" version="0.100">
+                        <names><name lang="fr">Voyant</name></names>
+                        <description>
+                            <circle x="-8" y="-8" diameter="16" style="line-style:normal;line-weight:normal;filling:none;color:black"/>
+                            <terminal x="0" y="-20" orientation="n" uuid="{hh000000-0000-0000-0000-00000000h0x1}" name="X1" type="Generic"/>
+                            <terminal x="0" y="20" orientation="s" uuid="{hh000000-0000-0000-0000-00000000h0x2}" name="X2" type="Generic"/>
+                        </description>
+                    </definition>
+                </element>
+                <element name="borne.elmt">
+                    <definition type="element" link_type="terminal" width="20" height="50" hotspot_x="10" hotspot_y="25" version="0.100">
+                        <names><name lang="fr">Borne</name></names>
+                        <kindInformations>
+                            <kindInformation name="type" show="1">generic</kindInformation>
+                            <kindInformation name="function" show="1">generic</kindInformation>
+                        </kindInformations>
+                        <description>
+                            <circle x="-3" y="-3" diameter="6" style="line-style:normal;line-weight:normal;filling:none;color:black"/>
+                            <terminal x="0" y="-20" orientation="n" uuid="{xx000000-0000-0000-0000-00000000x001}" name="" type="Outer"/>
+                            <terminal x="0" y="20" orientation="s" uuid="{xx000000-0000-0000-0000-00000000x002}" name="" type="Inner"/>
+                        </description>
+                    </definition>
+                </element>
+                <element name="inutilise.elmt">
+                    <definition type="element" link_type="simple" width="20" height="20" hotspot_x="10" hotspot_y="10" version="0.100">
+                        <names><name lang="fr">Symbole inutilisé</name></names>
+                        <description><rect x="-5" y="-5" width="10" height="10" style=""/></description>
+                    </definition>
+                </element>
+            </category>
+        </category>
+    </collection>
+</project>

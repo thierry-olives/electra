@@ -1,0 +1,523 @@
+<!doctype html>
+<!--
+  SEE Schematic Studio — viewer of SEE Electrical (IGE+XAO) .s2z exports, opened from EtapX Manage
+  (data type "SEE Schematic Studio", or "View" next to a .s2z project document).
+
+  /s2z_viewer.html?project=<project id>[&file=<pf_ document id>]
+  Data: GET /manage/projects/{pid}/files (the project's documents), GET /manage/files/{pf}/s2z (the
+  archive read by the server: pages, blocks, components, attributes), GET /manage/files/{pf}/s2z/{image}.
+  Read only: nothing is changed, except a .s2z added to the project documents with "Add a .s2z".
+
+  SEE coordinates are millimetres, y upwards (page boundX x boundY). Entities:
+    0 line, 1 text, 3 attribute text (value = the symbol's attribute), 4 circle / arc, 5 ellipse,
+    7 spline, 8 polyline, 9 polygon, 11 page reference (link), 12 symbol (a component: cmpname,
+    attributes, children), 14 block reference (translate, rotation, scaleX / scaleY), 28 image.
+-->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SEE Schematic Studio</title>
+<script src="/i18n.js"></script>
+<script src="/version.js"></script>  <!-- product version (YY).nn.yy.zzzz, bottom left (version.py) -->
+<style>
+:root { --bg: #f4f6f8; --panel: #ffffff; --line: #dde3ea; --ink: #1b2530; --soft: #5f6b78; --accent: #c2410c; --accent-soft: #fdf1e7; --hl: #2563eb; }
+:root[data-theme="dark"], :root[data-theme="etap"] { --bg: #12171d; --panel: #1b222b; --line: #2c3642; --ink: #e5eaf0; --soft: #95a2b0; --accent: #fb923c; --accent-soft: #2a1c12; --hl: #60a5fa; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+body { display: grid; grid-template-rows: auto 1fr; overflow: hidden; }
+header { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 700; white-space: nowrap; }
+.brand svg { width: 22px; height: 22px; fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linejoin: round; }
+.brand small { font-weight: 500; color: var(--soft); }
+select, input[type=search], button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; }
+button { cursor: pointer; } button:hover { background: var(--accent-soft); } button:disabled { opacity: .45; cursor: default; }
+.grp { display: inline-flex; align-items: center; gap: 4px; }
+.sp { flex: 1; }
+#pg-n { min-width: 64px; text-align: center; color: var(--soft); }
+.searchbox { position: relative; }
+#q { width: 230px; }
+#results { position: absolute; top: 34px; left: 0; z-index: 20; width: 340px; max-height: 360px; overflow: auto; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 8px; box-shadow: 0 10px 28px rgba(0,0,0,.18); padding: 4px; }
+#results button { display: flex; width: 100%; text-align: left; border: 0; gap: 8px; justify-content: space-between; }
+#results small { color: var(--soft); }
+main { display: grid; grid-template-columns: 250px minmax(0, 1fr) 300px; min-height: 0; }
+main.noinfo { grid-template-columns: 250px minmax(0, 1fr) 0; }
+aside { background: var(--panel); min-height: 0; overflow: auto; }
+#pages { border-right: 1px solid var(--line); }
+#info { border-left: 1px solid var(--line); padding: 10px 12px; }
+main.noinfo #info { display: none; }
+.pl-h { position: sticky; top: 0; background: var(--panel); padding: 8px; border-bottom: 1px solid var(--line); }
+.pl-h input { width: 100%; }
+.pl a { display: flex; gap: 8px; padding: 6px 10px; color: inherit; text-decoration: none; border-left: 3px solid transparent; cursor: pointer; }
+.pl a:hover { background: var(--accent-soft); }
+.pl a.on { border-left-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.pl b { min-width: 32px; color: var(--soft); font-weight: 600; font-variant-numeric: tabular-nums; }
+#stage { position: relative; overflow: hidden; background: #9aa5b1; cursor: grab; }
+:root[data-theme="dark"] #stage, :root[data-theme="etap"] #stage { background: #0b0f14; }
+#stage.panning { cursor: grabbing; }
+#svg { width: 100%; height: 100%; display: block; user-select: none; }
+#svg text { font-family: Arial, Helvetica, sans-serif; white-space: pre; }
+#svg .ref { cursor: pointer; text-decoration: underline; }
+#svg .sym { cursor: pointer; }
+#hl { fill: rgba(37, 99, 235, .14); stroke: #2563eb; pointer-events: none; }
+#sel { fill: rgba(194, 65, 12, .16); stroke: #c2410c; pointer-events: none; }
+#tip { position: absolute; z-index: 10; pointer-events: none; background: rgba(20, 26, 33, .94); color: #fff; padding: 6px 9px; border-radius: 6px; font-size: 12px; max-width: 360px; }
+#tip b { color: #fdba74; } #tip div { color: #d1d9e0; }
+#msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 30px; color: #1b2530; }
+#msg[hidden], #tip[hidden], #results[hidden], [hidden] { display: none !important; }
+#msg .box { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 22px 26px; max-width: 520px; box-shadow: 0 10px 30px rgba(0,0,0,.15); }
+#msg .box p { margin: 6px 0 14px; color: var(--soft); }
+.err { color: #c0392b; }
+h3 { margin: 14px 0 6px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--soft); }
+h3:first-child { margin-top: 2px; }
+dl { margin: 0; display: grid; grid-template-columns: minmax(80px, 42%) minmax(0, 1fr); gap: 3px 10px; font-size: 12.5px; }
+dt { color: var(--soft); } dd { margin: 0; word-break: break-word; }
+.cmp { display: inline-block; margin: 2px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); cursor: pointer; font-size: 12px; }
+.cmp:hover { border-color: var(--accent); color: var(--accent); }
+.hint { color: var(--soft); font-size: 12px; }
+label.up { display: inline-flex; }
+@media (max-width: 900px) { main, main.noinfo { grid-template-columns: 0 minmax(0, 1fr) 0; } #pages, #info { display: none; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 13h3M8 16h6M15 13h1"/></svg>
+    SEE Schematic Studio <small id="ptitle"></small></div>
+  <select id="file" title=""></select>
+  <label class="up" id="up-l"><button type="button" id="up-b"></button><input type="file" id="up" accept=".s2z" hidden></label>
+  <span class="sp"></span>
+  <div class="searchbox"><input type="search" id="q" autocomplete="off"><div id="results" hidden></div></div>
+  <div class="grp"><button type="button" id="prev" aria-label="prev">‹</button><span id="pg-n"></span><button type="button" id="next" aria-label="next">›</button></div>
+  <div class="grp"><button type="button" id="zo">−</button><button type="button" id="fit"></button><button type="button" id="zi">+</button></div>
+  <button type="button" id="infob"></button>
+</header>
+<main id="main">
+  <aside id="pages"><div class="pl-h"><input type="search" id="pf" autocomplete="off"></div><nav class="pl" id="pl"></nav></aside>
+  <section id="stage"><svg id="svg" xmlns="http://www.w3.org/2000/svg"></svg><div id="tip" hidden></div><div id="msg" hidden></div></section>
+  <aside id="info"></aside>
+</main>
+<script>
+(function () {
+  "use strict";
+  const TXT = {
+    fr: { file: "Fichier", files: "Fichiers .s2z du projet", up: "Ajouter un .s2z", upTip: "Ajouter un fichier .s2z aux documents du projet", search: "Rechercher un repère, un texte…",
+      pages: "Filtrer les pages…", fit: "Ajuster", info: "Infos", none: "Aucun fichier .s2z dans ce projet", noneHelp: "Ajoutez l'export SEE Electrical (.s2z) du dossier : il est rangé dans les documents du projet et s'affiche ici.",
+      noProject: "Projet non indiqué (ouvrez la visionneuse depuis EtapX Manage).", loading: "Chargement…", error: "Erreur : {msg}", folder: "Dossier", page: "Page", component: "Composant",
+      components: "Composants ({n})", noRes: "Aucun résultat", pageOf: "{i} / {n}", symbols: "{n} symbole(s)", clickHint: "Survol : un composant ; clic : ses attributs ; molette : zoom ; glisser : déplacer ; ‹ › ou Page préc./suiv. : pages.",
+      uploaded: "Fichier ajouté.", read: "Lecture seule : la visionneuse ne modifie pas le dossier SEE." },
+    en: { file: "File", files: "The project's .s2z files", up: "Add a .s2z", upTip: "Add a .s2z file to the project documents", search: "Search a tag, a text…",
+      pages: "Filter the pages…", fit: "Fit", info: "Info", none: "No .s2z file in this project", noneHelp: "Add the folder's SEE Electrical export (.s2z): it is kept with the project documents and shown here.",
+      noProject: "No project given (open the viewer from EtapX Manage).", loading: "Loading…", error: "Error: {msg}", folder: "Folder", page: "Page", component: "Component",
+      components: "Components ({n})", noRes: "No result", pageOf: "{i} / {n}", symbols: "{n} symbol(s)", clickHint: "Hover: a component; click: its attributes; wheel: zoom; drag: pan; ‹ › or Page Up / Down: pages.",
+      uploaded: "File added.", read: "Read only: the viewer does not change the SEE folder." },
+    de: { file: "Datei", files: ".s2z-Dateien des Projekts", up: ".s2z hinzufügen", upTip: "Eine .s2z-Datei zu den Projektdokumenten hinzufügen", search: "Kennzeichen, Text suchen…",
+      pages: "Seiten filtern…", fit: "Einpassen", info: "Infos", none: "Keine .s2z-Datei in diesem Projekt", noneHelp: "Fügen Sie den SEE-Electrical-Export (.s2z) hinzu: er wird bei den Projektdokumenten abgelegt und hier angezeigt.",
+      noProject: "Kein Projekt angegeben (Betrachter aus EtapX Manage öffnen).", loading: "Laden…", error: "Fehler: {msg}", folder: "Projektmappe", page: "Seite", component: "Komponente",
+      components: "Komponenten ({n})", noRes: "Kein Ergebnis", pageOf: "{i} / {n}", symbols: "{n} Symbol(e)", clickHint: "Überfahren: Komponente; Klick: Attribute; Mausrad: Zoom; Ziehen: verschieben; ‹ › oder Bild↑/↓: Seiten.",
+      uploaded: "Datei hinzugefügt.", read: "Nur Lesen: der Betrachter ändert die SEE-Mappe nicht." },
+    es: { file: "Archivo", files: "Archivos .s2z del proyecto", up: "Añadir un .s2z", upTip: "Añadir un archivo .s2z a los documentos del proyecto", search: "Buscar una marca, un texto…",
+      pages: "Filtrar las páginas…", fit: "Ajustar", info: "Info", none: "Ningún archivo .s2z en este proyecto", noneHelp: "Añada la exportación SEE Electrical (.s2z) del expediente: se guarda con los documentos del proyecto y se muestra aquí.",
+      noProject: "Proyecto no indicado (abra el visor desde EtapX Manage).", loading: "Cargando…", error: "Error: {msg}", folder: "Expediente", page: "Página", component: "Componente",
+      components: "Componentes ({n})", noRes: "Ningún resultado", pageOf: "{i} / {n}", symbols: "{n} símbolo(s)", clickHint: "Pasar: un componente; clic: sus atributos; rueda: zoom; arrastrar: desplazar; ‹ › o Re Pág / Av Pág: páginas.",
+      uploaded: "Archivo añadido.", read: "Solo lectura: el visor no modifica el expediente SEE." },
+    it: { file: "File", files: "File .s2z del progetto", up: "Aggiungi un .s2z", upTip: "Aggiungi un file .s2z ai documenti del progetto", search: "Cerca una sigla, un testo…",
+      pages: "Filtra le pagine…", fit: "Adatta", info: "Info", none: "Nessun file .s2z in questo progetto", noneHelp: "Aggiungi l'esportazione SEE Electrical (.s2z) della commessa: viene conservata con i documenti del progetto e mostrata qui.",
+      noProject: "Progetto non indicato (apri il visualizzatore da EtapX Manage).", loading: "Caricamento…", error: "Errore: {msg}", folder: "Commessa", page: "Pagina", component: "Componente",
+      components: "Componenti ({n})", noRes: "Nessun risultato", pageOf: "{i} / {n}", symbols: "{n} simbolo/i", clickHint: "Passaggio: un componente; clic: i suoi attributi; rotella: zoom; trascina: sposta; ‹ › o Pag↑/↓: pagine.",
+      uploaded: "File aggiunto.", read: "Sola lettura: il visualizzatore non modifica la commessa SEE." },
+    ja: { file: "ファイル", files: "プロジェクトの .s2z ファイル", up: ".s2z を追加", upTip: ".s2z ファイルをプロジェクト文書に追加", search: "タグ・テキストを検索…",
+      pages: "ページを絞り込む…", fit: "全体表示", info: "情報", none: "このプロジェクトに .s2z ファイルはありません", noneHelp: "SEE Electrical のエクスポート（.s2z）を追加すると、プロジェクト文書に保存され、ここに表示されます。",
+      noProject: "プロジェクトが指定されていません（EtapX Manage から開いてください）。", loading: "読み込み中…", error: "エラー：{msg}", folder: "フォルダー", page: "ページ", component: "部品",
+      components: "部品（{n}）", noRes: "結果なし", pageOf: "{i} / {n}", symbols: "シンボル {n} 個", clickHint: "ホバー：部品、クリック：属性、ホイール：ズーム、ドラッグ：移動、‹ › / PageUp・PageDown：ページ。",
+      uploaded: "ファイルを追加しました。", read: "読み取り専用：ビューアーは SEE フォルダーを変更しません。" },
+    zh: { file: "文件", files: "项目的 .s2z 文件", up: "添加 .s2z", upTip: "将 .s2z 文件添加到项目文档", search: "搜索标识、文本…",
+      pages: "筛选页面…", fit: "适应窗口", info: "信息", none: "此项目没有 .s2z 文件", noneHelp: "添加该项目的 SEE Electrical 导出文件（.s2z）：它会保存在项目文档中并在此显示。",
+      noProject: "未指定项目（请从 EtapX Manage 打开查看器）。", loading: "加载中…", error: "错误：{msg}", folder: "项目文件夹", page: "页", component: "元件",
+      components: "元件（{n}）", noRes: "无结果", pageOf: "{i} / {n}", symbols: "{n} 个符号", clickHint: "悬停：元件；单击：属性；滚轮：缩放；拖动：平移；‹ › 或 PageUp/PageDown：翻页。",
+      uploaded: "文件已添加。", read: "只读：查看器不会修改 SEE 文件夹。" },
+  };
+  const lang = () => { try { return (typeof PREFS !== "undefined" && PREFS.lang) || "fr"; } catch (e) { return "fr"; } };
+  const T = (k, p) => { const d = TXT[lang()] || TXT.en; let s = d[k] != null ? d[k] : (TXT.en[k] != null ? TXT.en[k] : k);
+    if (p) s = s.replace(/\{(\w+)\}/g, (m, n) => (p[n] == null ? m : String(p[n]))); return s; };
+  const h = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const $ = (id) => document.getElementById(id);
+  const qs = new URLSearchParams(location.search);
+  const S = { pid: qs.get("project") || "", fileId: qs.get("file") || "", docs: [], data: null, page: 0, view: null, sel: null, pageById: new Map() };
+  const NS = "http://www.w3.org/2000/svg";
+
+  async function api(method, url, body, headers) {
+    const r = await fetch(url, { method, body, headers });
+    let j = {};
+    try { j = await r.json(); } catch (e) { j = { ok: false }; }
+    if (!j.ok) throw new Error((j.errors && j.errors[0] && j.errors[0].message) || `HTTP ${r.status}`);
+    return j;
+  }
+  function msg(html) { const m = $("msg"); m.hidden = !html; m.innerHTML = html ? `<div class="box">${html}</div>` : ""; }
+
+  // ---- texts of the page -------------------------------------------------------------------------
+  function texts() {
+    document.documentElement.lang = lang();
+    $("file").title = T("files");
+    $("up-b").textContent = T("up"); $("up-b").title = T("upTip");
+    $("q").placeholder = T("search"); $("pf").placeholder = T("pages");
+    $("fit").textContent = T("fit"); $("infob").textContent = T("info");
+  }
+
+  // ---- rendering ---------------------------------------------------------------------------------
+  let FG = "#000", BG = "#fff";
+  const DARK = /^(black|#000(000)?|rgb\(0, ?0, ?0\))$/i;
+  function col(c, fb) {
+    if (!c) return fb || FG;
+    const s = String(c).trim();
+    if (DARK.test(BG) ? DARK.test(s) : /^(white|#fff(fff)?)$/i.test(s)) return FG;  // the background's colour: drawn in the ink colour
+    return s;
+  }
+  const n = (v, d) => (typeof v === "number" && isFinite(v) ? +v.toFixed(3) : d == null ? 0 : d);
+  const DASH = { 1: "2 1", 2: "0.4 0.8", 3: "2 1 0.4 1", 4: "2 1 0.4 1 0.4 1" };
+  function stroke(e) {
+    const w = Math.max(n(e.penWidth, 0.25), 0.12);
+    return ` stroke="${h(col(e.penColor))}" stroke-width="${w}"${DASH[e.penStyle] ? ` stroke-dasharray="${DASH[e.penStyle]}"` : ""}`;
+  }
+  const fill = (e) => (e.brushColor && e.brushStyle !== 0 ? ` fill="${h(col(e.brushColor))}"` : ' fill="none"');
+  const pts = (p) => (p || []).map((q) => `${n(q.X)},${n(q.Y)}`).join(" ");
+  // text: drawn upright in the y-up frame; align 0..8 = top / middle / bottom x left / centre / right
+  function text(e, s, cls, extra) {
+    const hgt = Math.max(n(e.h, 2.5), 0.3), fs = +(hgt / 0.72).toFixed(3), al = Number.isInteger(e.align) ? e.align : 6;
+    const anchor = ["start", "middle", "end"][al % 3] || "start", row = Math.floor(al / 3);
+    const dy = row === 0 ? hgt : row === 1 ? hgt / 2 : 0;
+    const lines = String(s).split(/\r?\n/);
+    const tr = `translate(${n(e.x)} ${n(e.y)})${e.a ? ` rotate(${n(e.a)})` : ""} scale(1 -1)`;
+    const body = lines.length === 1 ? h(s) : lines.map((l, i) => `<tspan x="0" dy="${i ? fs * 1.15 : 0}">${h(l)}</tspan>`).join("");
+    return `<text${cls ? ` class="${cls}"` : ""}${extra || ""} transform="${tr}" y="${+(dy - (lines.length - 1) * fs * 1.15 * (row === 2 ? 1 : row === 1 ? 0.5 : 0)).toFixed(3)}" font-size="${fs}" text-anchor="${anchor}" fill="${h(col(e.color))}"${e.bold ? ' font-weight="bold"' : ""}${e.italic ? ' font-style="italic"' : ""}>${body}</text>`;
+  }
+  function arc(e) {
+    const r = Math.max(n(e.r, 0), 0.01), s = e.startangle, en = e.endangle;
+    if (s == null || en == null || Math.abs(((en - s) % 360 + 360) % 360) < 0.01 || Math.abs(en - s) >= 359.99)
+      return `<circle cx="${n(e.x)}" cy="${n(e.y)}" r="${r}"${stroke(e)}${fill(e)}/>`;
+    const a1 = s * Math.PI / 180, a2 = en * Math.PI / 180, sweep = ((en - s) % 360 + 360) % 360;
+    const x1 = e.x + r * Math.cos(a1), y1 = e.y + r * Math.sin(a1), x2 = e.x + r * Math.cos(a2), y2 = e.y + r * Math.sin(a2);
+    return `<path d="M${n(x1)} ${n(y1)} A${r} ${r} 0 ${sweep > 180 ? 1 : 0} 1 ${n(x2)} ${n(y2)}"${stroke(e)} fill="none"/>`;
+  }
+  let USED = null, BID = null, SYM = null;
+  function ent(e, attrs) {
+    if (!e || typeof e !== "object") return "";
+    switch (e.type) {
+      case 0: return `<line x1="${n(e.x1)}" y1="${n(e.y1)}" x2="${n(e.x2)}" y2="${n(e.y2)}"${stroke(e)}/>`;
+      case 1: return e.text ? text(e, e.text) : "";
+      case 3: { const v = attrs && attrs[e.attName]; return v ? text(e, v) : ""; }
+      case 4: return arc(e);
+      case 5: return `<ellipse cx="${n(e.x)}" cy="${n(e.y)}" rx="${Math.max(n(e.a, 0.1), 0.01)}" ry="${Math.max(n(e.b, e.a || 0.1), 0.01)}"${e.angle ? ` transform="rotate(${n(e.angle)} ${n(e.x)} ${n(e.y)})"` : ""}${stroke(e)}${fill(e)}/>`;
+      case 7: case 8: return `<polyline points="${pts(e.points)}"${stroke(e)} fill="none"/>`;
+      case 9: return `<polygon points="${pts(e.points)}"${e.penWidth ? stroke(e) : ' stroke="none"'}${e.brushColor ? fill(e) : ` fill="${h(col(e.penColor))}"`}/>`;
+      case 11: return e.text ? text(e, e.text, "ref", ` data-page="${h(e.pageId)}"`) : "";
+      case 12: {
+        const a = {};
+        for (const x of e.attributes || []) if (x && x.name) a[x.name] = x.value;
+        const i = SYM.push(e) - 1;
+        return `<g class="sym" data-si="${i}">${(e.entities || []).map((c) => ent(c, a)).join("")}</g>`;
+      }
+      case 14: {
+        if (!S.data.blocks[e.blockname]) return "";
+        if (!BID.has(e.blockname)) BID.set(e.blockname, "b" + BID.size);
+        USED.add(e.blockname);
+        const tr = `translate(${n(e.x)} ${n(e.y)})${e.rotation ? ` rotate(${n(e.rotation)})` : ""}${e.scaleX || e.scaleY ? ` scale(${n(e.scaleX, 1) || 1} ${n(e.scaleY, 1) || 1})` : ""}`;
+        return `<use href="#${BID.get(e.blockname)}" transform="${tr}"/>`;
+      }
+      case 28: {
+        const w = n(e.w, 10), hh = n(e.h, 10);
+        return e.data ? `<g transform="translate(${n(e.x)} ${n(e.y) + hh}) scale(1 -1)"><image href="/manage/files/${encodeURIComponent(S.data.id)}/s2z/${encodeURIComponent(e.data)}" width="${w}" height="${hh}" preserveAspectRatio="none"/></g>` : "";
+      }
+      default: return Array.isArray(e.entities) ? e.entities.map((c) => ent(c, attrs)).join("") : "";
+    }
+  }
+  function drawPage() {
+    const d = S.data, pg = d.pages[S.page];
+    if (!pg) return;
+    const W = n(pg.boundX, 420) || 420, H = n(pg.boundY, 297) || 297;
+    USED = new Set(); BID = new Map(); SYM = [];
+    const body = (pg.entities || []).map((e) => ent(e)).join("");
+    // the blocks used by the page (and by its blocks, none in practice)
+    let defs = "", done = new Set();
+    while ([...USED].some((b) => !done.has(b))) {
+      for (const b of [...USED]) {
+        if (done.has(b)) continue;
+        done.add(b);
+        defs += `<g id="${BID.get(b)}">${d.blocks[b].map((e) => ent(e)).join("")}</g>`;
+      }
+    }
+    S.W = W; S.H = H;
+    const svg = $("svg");
+    svg.innerHTML = `<defs>${defs}</defs><rect x="0" y="0" width="${W}" height="${H}" fill="${h(BG)}" stroke="#7a8794" stroke-width="0.3"/>`
+      + `<g id="world" transform="translate(0 ${H}) scale(1 -1)" stroke-linecap="round" stroke-linejoin="round">${body}<rect id="sel" hidden/><rect id="hl" hidden/></g>`;
+    S.syms = SYM;
+    if (!S.view) fit(); else applyView();
+    if (S.sel != null && S.sel.page === S.page) select(S.sel.si, false); else S.sel = null;
+    renderNav();
+    renderInfo();
+  }
+
+  // ---- view: zoom / pan (the viewBox) ------------------------------------------------------------
+  function applyView() { const v = S.view; $("svg").setAttribute("viewBox", `${v.x} ${v.y} ${v.w} ${v.h}`); }
+  function fit() {
+    const r = $("stage").getBoundingClientRect(), ar = (r.width || 1) / (r.height || 1), m = 6;
+    let w = S.W + 2 * m, hh = S.H + 2 * m;
+    if (w / hh < ar) w = hh * ar; else hh = w / ar;
+    S.view = { x: S.W / 2 - w / 2, y: S.H / 2 - hh / 2, w, h: hh };
+    applyView();
+  }
+  function zoom(f, cx, cy) {
+    const v = S.view, r = $("stage").getBoundingClientRect();
+    const px = cx == null ? 0.5 : (cx - r.left) / r.width, py = cy == null ? 0.5 : (cy - r.top) / r.height;
+    const w = Math.min(Math.max(v.w / f, 5), S.W * 20), hh = w * v.h / v.w;
+    S.view = { x: v.x + (v.w - w) * px, y: v.y + (v.h - hh) * py, w, h: hh };
+    applyView();
+  }
+  const stage = $("stage");
+  stage.addEventListener("wheel", (e) => { e.preventDefault(); zoom(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.clientX, e.clientY); }, { passive: false });
+  let drag = null;
+  stage.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || !S.view) return;
+    drag = { x: e.clientX, y: e.clientY, v: { ...S.view }, moved: false };
+    stage.setPointerCapture(e.pointerId);
+  });
+  stage.addEventListener("pointermove", (e) => {
+    if (drag) {
+      const r = stage.getBoundingClientRect(), dx = (e.clientX - drag.x) * drag.v.w / r.width, dy = (e.clientY - drag.y) * drag.v.h / r.height;
+      if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 3) { drag.moved = true; stage.classList.add("panning"); $("tip").hidden = true; }
+      if (drag.moved) { S.view = { ...drag.v, x: drag.v.x - dx, y: drag.v.y - dy }; applyView(); }
+      return;
+    }
+    hover(e);
+  });
+  stage.addEventListener("pointerup", (e) => {
+    const d = drag;
+    drag = null;
+    stage.classList.remove("panning");
+    if (!d || d.moved) return;
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    const ref = el && el.closest && el.closest(".ref");
+    if (ref) { const i = S.pageById.get(String(ref.dataset.page)); if (i != null) goto(i); return; }
+    const g = el && el.closest && el.closest(".sym");
+    if (g) select(+g.dataset.si, false); else { S.sel = null; $("sel").setAttribute("hidden", ""); renderInfo(); }
+  });
+  stage.addEventListener("pointerleave", () => { $("tip").hidden = true; const r = $("hl"); if (r) r.setAttribute("hidden", ""); });
+
+  function boxOf(g, el) {
+    try {
+      const b = g.getBBox(), m = 0.8;
+      el.setAttribute("x", b.x - m); el.setAttribute("y", b.y - m); el.setAttribute("width", b.width + 2 * m); el.setAttribute("height", b.height + 2 * m);
+      el.setAttribute("stroke-width", Math.max(S.view.w / 900, 0.2));
+      el.removeAttribute("hidden");
+    } catch (e) { /* not rendered */ }
+  }
+  const symAttrs = (s) => (s.attributes || []).filter((a) => a && a.name && String(a.value || "").trim());
+  const attrName = (n_) => String(n_).replace(/^\$/, "").replace(/_/g, " ");
+  function hover(e) {
+    const el = document.elementFromPoint(e.clientX, e.clientY), g = el && el.closest && el.closest(".sym"), tip = $("tip"), hl = $("hl");
+    if (!g) { tip.hidden = true; if (hl) hl.setAttribute("hidden", ""); return; }
+    const s = S.syms[+g.dataset.si];
+    if (!s) return;
+    boxOf(g, hl);
+    const at = symAttrs(s);
+    tip.innerHTML = `<b>${h(s.cmpname || s.name || "—")}</b>${at.slice(0, 8).map((a) => `<div>${h(attrName(a.name))} : ${h(a.value)}</div>`).join("")}`;
+    const r = stage.getBoundingClientRect();
+    tip.hidden = false;
+    tip.style.left = Math.min(e.clientX - r.left + 14, r.width - tip.offsetWidth - 6) + "px";
+    tip.style.top = Math.min(e.clientY - r.top + 14, r.height - tip.offsetHeight - 6) + "px";
+  }
+  function select(si, center) {
+    const g = $("svg").querySelector(`.sym[data-si="${si}"]`);
+    if (!g) return;
+    S.sel = { page: S.page, si };
+    boxOf(g, $("sel"));
+    if (center) {
+      try {
+        const b = g.getBBox(), cx = b.x + b.width / 2, cy = S.H - (b.y + b.height / 2), w = Math.max(b.width, b.height) * 6 + 40;
+        const ar = S.view.w / S.view.h;
+        S.view = { x: cx - w / 2, y: cy - w / ar / 2, w, h: w / ar };
+        applyView();
+      } catch (e) { /* hidden */ }
+    }
+    renderInfo();
+  }
+
+  // ---- pages, navigation, search, info -----------------------------------------------------------
+  const pAttr = (pg, ...keys) => { for (const a of pg.attributes || []) if (keys.includes(String(a.name).trim())) return a.value; return ""; };
+  const pNum = (pg, i) => pAttr(pg, "Numéro", "Number", "Folio", "Page") || pg.name || String(i + 1);
+  const pTitle = (pg) => pAttr(pg, "Titre", "Title", "Libellé", "Label") || "";
+  function renderPages() {
+    const f = $("pf").value.trim().toLowerCase();
+    $("pl").innerHTML = S.data.pages.map((pg, i) => ({ pg, i })).filter(({ pg, i }) => !f || `${pNum(pg, i)} ${pTitle(pg)} ${pg.name}`.toLowerCase().includes(f))
+      .map(({ pg, i }) => `<a data-i="${i}" class="${i === S.page ? "on" : ""}" title="${h(pg.name)}"><b>${h(pNum(pg, i))}</b><span>${h(pTitle(pg) || pg.name)}</span></a>`).join("");
+    $("pl").querySelectorAll("a").forEach((a) => { a.onclick = () => goto(+a.dataset.i); });
+  }
+  function renderNav() {
+    const N = S.data.pages.length;
+    $("pg-n").textContent = T("pageOf", { i: S.page + 1, n: N });
+    $("prev").disabled = S.page <= 0; $("next").disabled = S.page >= N - 1;
+    $("pl").querySelectorAll("a").forEach((a) => a.classList.toggle("on", +a.dataset.i === S.page));
+    const on = $("pl").querySelector("a.on");
+    if (on) on.scrollIntoView({ block: "nearest" });
+    try { history.replaceState(null, "", `?project=${encodeURIComponent(S.pid)}&file=${encodeURIComponent(S.data.id)}#p${S.page + 1}`); } catch (e) { /* file:// */ }
+  }
+  function goto(i) {
+    if (!S.data || i < 0 || i >= S.data.pages.length) return;
+    S.page = i;
+    S.view = null;
+    $("tip").hidden = true;
+    drawPage();
+  }
+  function renderInfo() {
+    const d = S.data;
+    if (!d) { $("info").innerHTML = ""; return; }
+    const pg = d.pages[S.page] || {};
+    const dl = (list) => `<dl>${list.filter((a) => a && String(a.value || "").trim()).map((a) => `<dt>${h(attrName(a.name))}</dt><dd>${h(a.value)}</dd>`).join("")}</dl>`;
+    let html = "";
+    if (S.sel && S.sel.page === S.page) {
+      const s = S.syms[S.sel.si];
+      html += `<h3>${h(T("component"))}</h3><dl><dt>${h(T("component"))}</dt><dd><b>${h(s.cmpname || "—")}</b></dd></dl>${dl(symAttrs(s))}`;
+    }
+    html += `<h3>${h(T("page"))} ${h(pNum(pg, S.page))}</h3>${dl(pg.attributes || [])}<p class="hint">${h(T("symbols", { n: S.syms.length }))}</p>`;
+    html += `<h3>${h(T("folder"))}</h3>${dl(d.attributes || [])}`;
+    const cmps = [...new Set(S.syms.map((s) => s.cmpname).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    html += `<h3>${h(T("components", { n: cmps.length }))}</h3><div>${cmps.map((c) => `<span class="cmp" data-c="${h(c)}">${h(c)}</span>`).join("")}</div>`;
+    html += `<p class="hint">${h(T("clickHint"))}</p><p class="hint">${h(T("read"))}</p>`;
+    $("info").innerHTML = html;
+    $("info").querySelectorAll("[data-c]").forEach((x) => {
+      x.onclick = () => { const i = S.syms.findIndex((s) => s.cmpname === x.dataset.c); if (i >= 0) select(i, true); };
+    });
+  }
+  // search: components (cmpname) and texts of every page
+  function collect(es, out, attrs) {
+    for (const e of es || []) {
+      if (!e) continue;
+      if (e.type === 1 || e.type === 11) out.push(String(e.text || ""));
+      if (e.type === 3 && attrs && attrs[e.attName]) out.push(String(attrs[e.attName]));
+      if (e.type === 12) {
+        const a = {};
+        for (const x of e.attributes || []) if (x && x.name) a[x.name] = x.value;
+        collect(e.entities, out, a);
+      }
+    }
+  }
+  let IDX = null;
+  function index() {
+    IDX = S.data.pages.map((pg) => {
+      const tx = [];
+      collect(pg.entities, tx);
+      let si = -1;
+      const syms = [];
+      const walk = (es) => { for (const e of es || []) if (e && e.type === 12) { si++; syms.push({ si, name: e.cmpname || "", attrs: symAttrs(e).map((a) => a.value).join(" ") }); } };
+      walk(pg.entities);
+      return { tx: tx.join("\n").toLowerCase(), syms };
+    });
+  }
+  function search() {
+    const q = $("q").value.trim().toLowerCase(), box = $("results");
+    if (!q || !S.data) { box.hidden = true; return; }
+    if (!IDX) index();
+    const res = [];
+    IDX.forEach((p, i) => {
+      for (const s of p.syms) if (`${s.name} ${s.attrs}`.toLowerCase().includes(q)) res.push({ i, si: s.si, label: s.name || s.attrs });
+      if (p.tx.includes(q) && !p.syms.some((s) => `${s.name} ${s.attrs}`.toLowerCase().includes(q))) res.push({ i, si: null, label: `« ${q} »` });
+    });
+    box.innerHTML = res.length ? res.slice(0, 200).map((r, k) => `<button type="button" data-k="${k}"><span>${h(r.label)}</span><small>${h(T("page"))} ${h(pNum(S.data.pages[r.i], r.i))} — ${h(pTitle(S.data.pages[r.i]))}</small></button>`).join("")
+      : `<p class="hint" style="padding:6px">${h(T("noRes"))}</p>`;
+    box.hidden = false;
+    box.querySelectorAll("[data-k]").forEach((b) => {
+      b.onclick = () => {
+        const r = res[+b.dataset.k];
+        box.hidden = true;
+        goto(r.i);
+        if (r.si != null) select(r.si, true);
+      };
+    });
+  }
+  $("q").addEventListener("input", search);
+  $("q").addEventListener("keydown", (e) => { if (e.key === "Enter") { const b = $("results").querySelector("button"); if (b) b.click(); } if (e.key === "Escape") $("results").hidden = true; });
+  document.addEventListener("pointerdown", (e) => { if (!e.target.closest(".searchbox")) $("results").hidden = true; });
+  $("pf").addEventListener("input", renderPages);
+  $("prev").onclick = () => goto(S.page - 1);
+  $("next").onclick = () => goto(S.page + 1);
+  $("zi").onclick = () => zoom(1.4);
+  $("zo").onclick = () => zoom(1 / 1.4);
+  $("fit").onclick = () => fit();
+  $("infob").onclick = () => { $("main").classList.toggle("noinfo"); setTimeout(fit, 0); };
+  window.addEventListener("resize", () => { if (S.data) fit(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.target.matches("input, select, textarea")) return;
+    if (e.key === "PageDown" || e.key === "ArrowRight") { e.preventDefault(); goto(S.page + 1); }
+    else if (e.key === "PageUp" || e.key === "ArrowLeft") { e.preventDefault(); goto(S.page - 1); }
+    else if (e.key === "Home") goto(0);
+    else if (e.key === "End") goto(S.data ? S.data.pages.length - 1 : 0);
+    else if (e.key === "+" || e.key === "=") zoom(1.4);
+    else if (e.key === "-") zoom(1 / 1.4);
+    else if (e.key === "0" || e.key === "f") fit();
+  });
+
+  // ---- loading -----------------------------------------------------------------------------------
+  async function loadDocs() {
+    const r = await api("GET", `/manage/projects/${encodeURIComponent(S.pid)}/files`);
+    S.docs = (r.documents || []).filter((d) => /\.s2z$/i.test(d.name));
+    $("file").innerHTML = S.docs.map((d) => `<option value="${h(d.id)}">${h(d.name)}</option>`).join("");
+    $("file").hidden = !S.docs.length;
+  }
+  async function openFile(id) {
+    S.fileId = id;
+    $("file").value = id;
+    msg(`<p>${h(T("loading"))}</p>`);
+    try {
+      const r = await api("GET", `/manage/files/${encodeURIComponent(id)}/s2z`);
+      S.data = r.s2z;
+      const st = S.data.settings || {};
+      BG = st.colorBackground || "white";
+      FG = DARK.test(BG) ? "#ffffff" : "#000000";
+      S.pageById = new Map(S.data.pages.map((p, i) => [String(p.id), i]));
+      IDX = null; S.sel = null; S.view = null;
+      document.title = `${S.data.name} — SEE Schematic Studio`;
+      msg("");
+      renderPages();
+      const m = /^#p(\d+)$/.exec(location.hash);
+      S.page = m ? Math.min(Math.max(+m[1] - 1, 0), S.data.pages.length - 1) : 0;
+      drawPage();
+    } catch (x) { msg(`<p class="err">${h(T("error", { msg: x.message || x }))}</p>`); }
+  }
+  $("file").onchange = () => { location.hash = ""; openFile($("file").value); };
+  $("up-b").onclick = () => $("up").click();
+  $("up").onchange = async () => {
+    const f = $("up").files[0];
+    $("up").value = "";
+    if (!f || !S.pid) return;
+    try {
+      const r = await api("POST", `/manage/projects/${encodeURIComponent(S.pid)}/files`, f,
+        { "X-File-Name": encodeURIComponent(f.name), "Content-Type": f.type || "application/octet-stream" });
+      await loadDocs();
+      await openFile(r.document.id);
+      try { if (window.opener && window.opener.document) window.opener.document.dispatchEvent(new CustomEvent("electra:s2z", { detail: { project: S.pid } })); } catch (e) { /* other window */ }
+    } catch (x) { msg(`<p class="err">${h(T("error", { msg: x.message || x }))}</p>`); }
+  };
+  async function start() {
+    texts();
+    if (!S.pid) { msg(`<p>${h(T("noProject"))}</p>`); $("up-l").hidden = true; return; }
+    try {
+      const p = await api("GET", `/manage/projects/${encodeURIComponent(S.pid)}`).catch(() => null);
+      const title = p && (p.project && p.project.title || p.indicators && p.indicators.title || p.title);
+      if (title) $("ptitle").textContent = "— " + title;
+      await loadDocs();
+    } catch (x) { msg(`<p class="err">${h(T("error", { msg: x.message || x }))}</p>`); return; }
+    if (!S.docs.length) { msg(`<b>${h(T("none"))}</b><p>${h(T("noneHelp"))}</p><button type="button" id="up-b2">${h(T("up"))}</button>`); $("up-b2").onclick = () => $("up").click(); return; }
+    openFile(S.docs.some((d) => d.id === S.fileId) ? S.fileId : S.docs[0].id);
+  }
+  // the language of the main window (shared preferences)
+  window.addEventListener("storage", () => {
+    try { const p = JSON.parse(localStorage.getItem(typeof PREF_KEY !== "undefined" ? PREF_KEY : "") || "{}"); if (p && typeof PREFS !== "undefined") Object.assign(PREFS, p); } catch (e) { /* none */ }
+    if (typeof applyPrefsToRoot === "function") applyPrefsToRoot();
+    texts();
+    if (S.data) { renderPages(); renderNav(); renderInfo(); }
+  });
+  start();
+})();
+</script>
+</body>
+</html>

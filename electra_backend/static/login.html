@@ -1,0 +1,244 @@
+<!doctype html>
+<!-- EtapX sign-in (tenancy.py): an account, its organisation. First start: the first account (platform
+     administrator). /login.html?next=<page> goes back to that page once signed in. -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EtapX</title>
+<script src="/i18n.js"></script>
+<script src="/version.js"></script>  <!-- product version (YY).nn.yy.zzzz, bottom left (version.py) -->
+<style>
+:root { --bg: #eef1f5; --panel: #fff; --line: #d9e0e8; --ink: #1b2530; --soft: #5f6b78; --accent: #1a56db; --red: #e30613; --err: #c0392b; }
+:root[data-theme="dark"], :root[data-theme="etap"] { --bg: #10151b; --panel: #1b222b; --line: #2c3642; --ink: #e5eaf0; --soft: #95a2b0; --accent: #5b8def; --err: #f87171; }
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+body { display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 20px; }
+.card { width: min(420px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 28px 28px 22px; box-shadow: 0 14px 40px rgba(0,0,0,.12); }
+.logo { font-size: 30px; font-weight: 800; font-style: italic; color: var(--red); letter-spacing: -.5px; }
+.logo span { color: var(--ink); font-style: normal; font-weight: 600; font-size: 18px; margin-left: 6px; }
+h1 { font-size: 18px; margin: 14px 0 4px; } p.sub { margin: 0 0 18px; color: var(--soft); }
+label { display: block; margin: 10px 0 4px; font-size: 12.5px; color: var(--soft); font-weight: 600; }
+input, select { width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; }
+input:focus, select:focus { outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent); border-color: var(--accent); }
+button.primary { margin-top: 18px; width: 100%; padding: 10px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+button.primary:disabled { opacity: .6; cursor: default; }
+.alt { margin: 14px 0 0; text-align: center; color: var(--soft); font-size: 13px; } .alt a { color: var(--accent); font-weight: 600; text-decoration: none; }
+.err { color: var(--err); margin: 12px 0 0; min-height: 1em; font-size: 13px; }
+.orgs { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.orgs button { text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; cursor: pointer; display: flex; justify-content: space-between; }
+.orgs button:hover { border-color: var(--accent); }
+.orgs small { color: var(--soft); }
+.foot { display: flex; justify-content: space-between; align-items: center; margin-top: 18px; color: var(--soft); font-size: 12px; }
+.foot select { width: auto; padding: 3px 6px; font-size: 12px; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="logo">etap<span>EtapX</span></div>
+  <form id="f-login" hidden>
+    <h1 data-t="login.title"></h1><p class="sub" data-t="login.sub"></p>
+    <label for="l-email" data-t="f.email"></label><input type="email" id="l-email" autocomplete="username" required>
+    <label for="l-pwd" data-t="f.password"></label><input type="password" id="l-pwd" autocomplete="current-password" required>
+    <button type="submit" class="primary" data-t="login.go"></button>
+    <p class="alt" id="to-signup" hidden><span data-t="su.ask"></span> <a href="#" id="go-signup" data-t="su.link"></a></p>
+  </form>
+  <form id="f-signup" hidden>
+    <h1 data-t="su.title"></h1><p class="sub" id="su-sub"></p>
+    <label for="u-org" data-t="f.org"></label><input type="text" id="u-org" autocomplete="organization" maxlength="120" required>
+    <label for="u-name" data-t="f.name"></label><input type="text" id="u-name" autocomplete="name" maxlength="120" required>
+    <label for="u-email" data-t="f.email"></label><input type="email" id="u-email" autocomplete="username" required>
+    <label for="u-pwd" data-t="f.password"></label><input type="password" id="u-pwd" autocomplete="new-password" minlength="8" required>
+    <label for="u-pwd2" data-t="f.password2"></label><input type="password" id="u-pwd2" autocomplete="new-password" minlength="8" required>
+    <button type="submit" class="primary" data-t="su.go"></button>
+    <p class="alt"><span data-t="su.has"></span> <a href="#" id="go-login" data-t="login.go"></a></p>
+  </form>
+  <form id="f-setup" hidden>
+    <h1 data-t="setup.title"></h1><p class="sub" data-t="setup.sub"></p>
+    <label for="s-name" data-t="f.name"></label><input type="text" id="s-name" autocomplete="name" maxlength="120" required>
+    <label for="s-email" data-t="f.email"></label><input type="email" id="s-email" autocomplete="username" required>
+    <label for="s-pwd" data-t="f.password"></label><input type="password" id="s-pwd" autocomplete="new-password" minlength="8" required>
+    <label for="s-pwd2" data-t="f.password2"></label><input type="password" id="s-pwd2" autocomplete="new-password" minlength="8" required>
+    <button type="submit" class="primary" data-t="setup.go"></button>
+  </form>
+  <form id="f-invite" hidden>
+    <h1 data-t="inv.title"></h1><p class="sub" id="inv-sub"></p>
+    <label for="i-email" data-t="f.email"></label><input type="email" id="i-email" readonly>
+    <div id="inv-new"><label for="i-name" data-t="f.name"></label><input type="text" id="i-name" autocomplete="name" maxlength="120"></div>
+    <label for="i-pwd" id="i-pwd-l"></label><input type="password" id="i-pwd" required>
+    <div id="inv-new2"><label for="i-pwd2" data-t="f.password2"></label><input type="password" id="i-pwd2" autocomplete="new-password"></div>
+    <button type="submit" class="primary" id="i-go"></button>
+  </form>
+  <section id="f-org" hidden>
+    <h1 data-t="org.title"></h1><p class="sub" data-t="org.sub"></p>
+    <div class="orgs" id="orgs"></div>
+  </section>
+  <p class="err" id="err" role="alert"></p>
+  <div class="foot"><span data-t="foot"></span><select id="lang" aria-label="Langue"></select></div>
+</main>
+<script>
+(function () {
+  const TXT = {
+    fr: { "login.title": "Connexion", "login.sub": "Connectez-vous à votre organisation.", "login.go": "Se connecter",
+      "f.email": "Adresse e-mail", "f.password": "Mot de passe", "f.password2": "Confirmer le mot de passe", "f.name": "Nom",
+      "setup.title": "Premier compte", "setup.sub": "Premier démarrage : créez le compte administrateur de la plateforme. Il est administrateur de l'organisation ETAP, qui contient les données existantes.",
+      "setup.go": "Créer le compte", "org.title": "Organisation", "org.sub": "Choisissez l'organisation dans laquelle travailler.",
+      "err.match": "Les deux mots de passe sont différents.", "err.short": "Mot de passe : 8 caractères au moins.", "err.net": "Serveur injoignable.",
+      "foot": "Les données de chaque organisation sont séparées.", "role.admin": "administrateur", "role.member": "membre" },
+    en: { "login.title": "Sign in", "login.sub": "Sign in to your organisation.", "login.go": "Sign in",
+      "f.email": "E-mail address", "f.password": "Password", "f.password2": "Confirm the password", "f.name": "Name",
+      "setup.title": "First account", "setup.sub": "First start: create the platform administrator account. It is the administrator of the organisation ETAP, which holds the existing data.",
+      "setup.go": "Create the account", "org.title": "Organisation", "org.sub": "Choose the organisation to work in.",
+      "err.match": "The two passwords differ.", "err.short": "Password: 8 characters at least.", "err.net": "Server unreachable.",
+      "foot": "The data of each organisation is kept apart.", "role.admin": "administrator", "role.member": "member" },
+    de: { "login.title": "Anmelden", "login.sub": "Melden Sie sich bei Ihrer Organisation an.", "login.go": "Anmelden",
+      "f.email": "E-Mail-Adresse", "f.password": "Passwort", "f.password2": "Passwort bestätigen", "f.name": "Name",
+      "setup.title": "Erstes Konto", "setup.sub": "Erster Start: Legen Sie das Konto des Plattform-Administrators an. Es verwaltet die Organisation ETAP mit den vorhandenen Daten.",
+      "setup.go": "Konto anlegen", "org.title": "Organisation", "org.sub": "Wählen Sie die Organisation, in der Sie arbeiten.",
+      "err.match": "Die beiden Passwörter sind verschieden.", "err.short": "Passwort: mindestens 8 Zeichen.", "err.net": "Server nicht erreichbar.",
+      "foot": "Die Daten jeder Organisation sind getrennt.", "role.admin": "Administrator", "role.member": "Mitglied" },
+    es: { "login.title": "Iniciar sesión", "login.sub": "Inicie sesión en su organización.", "login.go": "Iniciar sesión",
+      "f.email": "Correo electrónico", "f.password": "Contraseña", "f.password2": "Confirmar la contraseña", "f.name": "Nombre",
+      "setup.title": "Primera cuenta", "setup.sub": "Primer inicio: cree la cuenta de administrador de la plataforma. Administra la organización ETAP, que contiene los datos existentes.",
+      "setup.go": "Crear la cuenta", "org.title": "Organización", "org.sub": "Elija la organización en la que trabajar.",
+      "err.match": "Las dos contraseñas son distintas.", "err.short": "Contraseña: 8 caracteres como mínimo.", "err.net": "Servidor inaccesible.",
+      "foot": "Los datos de cada organización están separados.", "role.admin": "administrador", "role.member": "miembro" },
+    it: { "login.title": "Accesso", "login.sub": "Accedi alla tua organizzazione.", "login.go": "Accedi",
+      "f.email": "Indirizzo e-mail", "f.password": "Password", "f.password2": "Conferma la password", "f.name": "Nome",
+      "setup.title": "Primo account", "setup.sub": "Primo avvio: crea l'account di amministratore della piattaforma. Amministra l'organizzazione ETAP, che contiene i dati esistenti.",
+      "setup.go": "Crea l'account", "org.title": "Organizzazione", "org.sub": "Scegli l'organizzazione in cui lavorare.",
+      "err.match": "Le due password sono diverse.", "err.short": "Password: almeno 8 caratteri.", "err.net": "Server non raggiungibile.",
+      "foot": "I dati di ogni organizzazione sono separati.", "role.admin": "amministratore", "role.member": "membro" },
+    ja: { "login.title": "サインイン", "login.sub": "組織にサインインしてください。", "login.go": "サインイン",
+      "f.email": "メールアドレス", "f.password": "パスワード", "f.password2": "パスワード（確認）", "f.name": "名前",
+      "setup.title": "最初のアカウント", "setup.sub": "初回起動：プラットフォーム管理者のアカウントを作成します。既存データを含む組織 ETAP の管理者になります。",
+      "setup.go": "アカウントを作成", "org.title": "組織", "org.sub": "作業する組織を選んでください。",
+      "err.match": "2 つのパスワードが一致しません。", "err.short": "パスワードは 8 文字以上。", "err.net": "サーバーに接続できません。",
+      "foot": "組織ごとにデータは分離されています。", "role.admin": "管理者", "role.member": "メンバー" },
+    zh: { "login.title": "登录", "login.sub": "登录到您的组织。", "login.go": "登录",
+      "f.email": "电子邮件地址", "f.password": "密码", "f.password2": "确认密码", "f.name": "姓名",
+      "setup.title": "第一个账户", "setup.sub": "首次启动：创建平台管理员账户。它是包含现有数据的组织 ETAP 的管理员。",
+      "setup.go": "创建账户", "org.title": "组织", "org.sub": "选择要工作的组织。",
+      "err.match": "两次输入的密码不同。", "err.short": "密码至少 8 个字符。", "err.net": "无法连接服务器。",
+      "foot": "每个组织的数据相互隔离。", "role.admin": "管理员", "role.member": "成员" },
+  };
+  const TXT_INV = {"fr": {"inv.title": "Invitation", "inv.sub": "{org} partage avec vous le projet « {p} » (rôle : {r}).", "inv.new": "Créez votre compte pour l'ouvrir.", "inv.has": "Connectez-vous avec votre compte pour l'accepter.", "inv.pwdNew": "Choisissez un mot de passe", "inv.pwdHas": "Mot de passe de votre compte", "inv.goNew": "Créer mon compte et ouvrir le projet", "inv.goHas": "Accepter et ouvrir le projet", "inv.bad": "Cette invitation est introuvable ou a expiré : demandez-en une nouvelle.", "r.viewer": "lecteur", "r.commenter": "commentateur", "r.contributor": "contributeur", "r.editor": "éditeur", "err.name": "Indiquez votre nom."}, "en": {"inv.title": "Invitation", "inv.sub": "{org} shares the project “{p}” with you (role: {r}).", "inv.new": "Create your account to open it.", "inv.has": "Sign in with your account to accept it.", "inv.pwdNew": "Choose a password", "inv.pwdHas": "Your account's password", "inv.goNew": "Create my account and open the project", "inv.goHas": "Accept and open the project", "inv.bad": "This invitation cannot be found or has expired: ask for a new one.", "r.viewer": "viewer", "r.commenter": "commenter", "r.contributor": "contributor", "r.editor": "editor", "err.name": "Enter your name."}, "de": {"inv.title": "Einladung", "inv.sub": "{org} teilt das Projekt „{p}“ mit Ihnen (Rolle: {r}).", "inv.new": "Legen Sie Ihr Konto an, um es zu öffnen.", "inv.has": "Melden Sie sich mit Ihrem Konto an, um anzunehmen.", "inv.pwdNew": "Wählen Sie ein Passwort", "inv.pwdHas": "Passwort Ihres Kontos", "inv.goNew": "Konto anlegen und Projekt öffnen", "inv.goHas": "Annehmen und Projekt öffnen", "inv.bad": "Diese Einladung ist nicht auffindbar oder abgelaufen: Fordern Sie eine neue an.", "r.viewer": "Leser", "r.commenter": "Kommentator", "r.contributor": "Mitwirkender", "r.editor": "Bearbeiter", "err.name": "Geben Sie Ihren Namen ein."}, "es": {"inv.title": "Invitación", "inv.sub": "{org} comparte con usted el proyecto «{p}» (rol: {r}).", "inv.new": "Cree su cuenta para abrirlo.", "inv.has": "Inicie sesión con su cuenta para aceptarla.", "inv.pwdNew": "Elija una contraseña", "inv.pwdHas": "Contraseña de su cuenta", "inv.goNew": "Crear mi cuenta y abrir el proyecto", "inv.goHas": "Aceptar y abrir el proyecto", "inv.bad": "Esta invitación no existe o ha caducado: pida una nueva.", "r.viewer": "lector", "r.commenter": "comentarista", "r.contributor": "colaborador", "r.editor": "editor", "err.name": "Indique su nombre."}, "it": {"inv.title": "Invito", "inv.sub": "{org} condivide con te il progetto «{p}» (ruolo: {r}).", "inv.new": "Crea il tuo account per aprirlo.", "inv.has": "Accedi con il tuo account per accettarlo.", "inv.pwdNew": "Scegli una password", "inv.pwdHas": "Password del tuo account", "inv.goNew": "Crea il mio account e apri il progetto", "inv.goHas": "Accetta e apri il progetto", "inv.bad": "Questo invito non esiste o è scaduto: chiedine uno nuovo.", "r.viewer": "lettore", "r.commenter": "commentatore", "r.contributor": "collaboratore", "r.editor": "editor", "err.name": "Indica il tuo nome."}, "ja": {"inv.title": "招待", "inv.sub": "{org} がプロジェクト「{p}」を共有しています（役割: {r}）。", "inv.new": "開くにはアカウントを作成してください。", "inv.has": "承諾するにはアカウントでサインインしてください。", "inv.pwdNew": "パスワードを設定", "inv.pwdHas": "アカウントのパスワード", "inv.goNew": "アカウントを作成してプロジェクトを開く", "inv.goHas": "承諾してプロジェクトを開く", "inv.bad": "この招待は見つからないか期限切れです。新しい招待を依頼してください。", "r.viewer": "閲覧者", "r.commenter": "コメント者", "r.contributor": "貢献者", "r.editor": "編集者", "err.name": "名前を入力してください。"}, "zh": {"inv.title": "邀请", "inv.sub": "{org} 与您共享项目“{p}”（角色：{r}）。", "inv.new": "创建账户即可打开。", "inv.has": "使用您的账户登录以接受邀请。", "inv.pwdNew": "设置密码", "inv.pwdHas": "您账户的密码", "inv.goNew": "创建账户并打开项目", "inv.goHas": "接受并打开项目", "inv.bad": "找不到此邀请或已过期：请索取新的邀请。", "r.viewer": "查看者", "r.commenter": "评论者", "r.contributor": "贡献者", "r.editor": "编辑者", "err.name": "请输入您的姓名。"}};
+  for (const [l, d] of Object.entries(TXT_INV)) Object.assign(TXT[l], d);
+  // self-service (tenancy.py): sign-up with a trial, joining an organisation from its invitation
+  const TXT_SU = {"fr": {"su.ask": "Nouveau sur EtapX ?", "su.link": "Essayer gratuitement", "su.title": "Essai gratuit", "su.sub": "Créez votre organisation et votre compte : {n} jours d'essai, sans engagement. Vous pourrez ensuite inviter vos collègues.", "f.org": "Nom de votre société ou organisation", "su.go": "Créer mon organisation", "su.has": "Déjà un compte ?", "join.sub": "{org} vous invite à rejoindre son organisation dans EtapX (rôle : {r}).", "join.goNew": "Créer mon compte et rejoindre", "join.goHas": "Rejoindre l'organisation", "r.admin": "administrateur", "r.member": "membre"}, "en": {"su.ask": "New to EtapX?", "su.link": "Try it free", "su.title": "Free trial", "su.sub": "Create your organisation and your account: a {n}-day trial, no commitment. You can then invite your colleagues.", "f.org": "Name of your company or organisation", "su.go": "Create my organisation", "su.has": "Already have an account?", "join.sub": "{org} invites you to join its organisation in EtapX (role: {r}).", "join.goNew": "Create my account and join", "join.goHas": "Join the organisation", "r.admin": "administrator", "r.member": "member"}, "de": {"su.ask": "Neu bei EtapX?", "su.link": "Kostenlos testen", "su.title": "Kostenlose Testphase", "su.sub": "Legen Sie Ihre Organisation und Ihr Konto an: {n} Tage Test, unverbindlich. Danach können Sie Ihre Kollegen einladen.", "f.org": "Name Ihres Unternehmens oder Ihrer Organisation", "su.go": "Meine Organisation anlegen", "su.has": "Bereits ein Konto?", "join.sub": "{org} lädt Sie in seine Organisation in EtapX ein (Rolle: {r}).", "join.goNew": "Konto anlegen und beitreten", "join.goHas": "Der Organisation beitreten", "r.admin": "Administrator", "r.member": "Mitglied"}, "es": {"su.ask": "¿Nuevo en EtapX?", "su.link": "Probar gratis", "su.title": "Prueba gratuita", "su.sub": "Cree su organización y su cuenta: {n} días de prueba, sin compromiso. Después podrá invitar a sus colegas.", "f.org": "Nombre de su empresa u organización", "su.go": "Crear mi organización", "su.has": "¿Ya tiene una cuenta?", "join.sub": "{org} le invita a unirse a su organización en EtapX (rol: {r}).", "join.goNew": "Crear mi cuenta y unirme", "join.goHas": "Unirme a la organización", "r.admin": "administrador", "r.member": "miembro"}, "it": {"su.ask": "Nuovo su EtapX?", "su.link": "Prova gratis", "su.title": "Prova gratuita", "su.sub": "Crea la tua organizzazione e il tuo account: {n} giorni di prova, senza impegno. Poi potrai invitare i tuoi colleghi.", "f.org": "Nome della tua azienda o organizzazione", "su.go": "Crea la mia organizzazione", "su.has": "Hai già un account?", "join.sub": "{org} ti invita a unirti alla sua organizzazione in EtapX (ruolo: {r}).", "join.goNew": "Crea il mio account e unisciti", "join.goHas": "Unisciti all'organizzazione", "r.admin": "amministratore", "r.member": "membro"}, "ja": {"su.ask": "EtapX は初めてですか？", "su.link": "無料で試す", "su.title": "無料トライアル", "su.sub": "組織とアカウントを作成します：{n} 日間のトライアル、契約不要。その後、同僚を招待できます。", "f.org": "会社名または組織名", "su.go": "組織を作成", "su.has": "アカウントをお持ちですか？", "join.sub": "{org} が EtapX の組織への参加を招待しています（役割: {r}）。", "join.goNew": "アカウントを作成して参加", "join.goHas": "組織に参加", "r.admin": "管理者", "r.member": "メンバー"}, "zh": {"su.ask": "初次使用 EtapX？", "su.link": "免费试用", "su.title": "免费试用", "su.sub": "创建您的组织和账户：{n} 天试用，无需承诺。之后可以邀请同事。", "f.org": "公司或组织名称", "su.go": "创建我的组织", "su.has": "已有账户？", "join.sub": "{org} 邀请您加入其在 EtapX 中的组织（角色：{r}）。", "join.goNew": "创建账户并加入", "join.goHas": "加入组织", "r.admin": "管理员", "r.member": "成员"}};
+  for (const [l, d] of Object.entries(TXT_SU)) Object.assign(TXT[l], d);
+  const LANGS = [["fr", "Français"], ["en", "English"], ["de", "Deutsch"], ["es", "Español"], ["it", "Italiano"], ["ja", "日本語"], ["zh", "中文"]];
+  const lang = () => (typeof PREFS !== "undefined" && TXT[PREFS.lang] ? PREFS.lang : "fr");
+  const T = (k) => (TXT[lang()] || TXT.en)[k] || TXT.en[k] || k;
+  const $ = (id) => document.getElementById(id);
+  const h = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const next = (() => { const n = new URLSearchParams(location.search).get("next") || "/"; return /^\/(?!\/)/.test(n) && !n.startsWith("/login") ? n : "/"; })();
+  const err = (m) => { $("err").textContent = m || ""; };
+  function texts() {
+    document.documentElement.lang = lang();
+    document.querySelectorAll("[data-t]").forEach((el) => { el.textContent = T(el.dataset.t); });
+  }
+  $("lang").innerHTML = LANGS.map(([c, n]) => `<option value="${c}"${c === lang() ? " selected" : ""}>${n}</option>`).join("");
+  $("lang").onchange = () => { if (typeof setPref === "function") setPref("lang", $("lang").value); texts(); if (!$("f-org").hidden) showOrgs(window._me); };
+  async function post(url, body) {
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!j.ok) throw new Error((j.errors && j.errors[0] && j.errors[0].message) || `HTTP ${r.status}`);
+    return j;
+  }
+  function done(me) {
+    if (me.orgs && me.orgs.length > 1) { window._me = me; showOrgs(me); return; }
+    location.replace(next);
+  }
+  function showOrgs(me) {
+    $("f-login").hidden = true; $("f-setup").hidden = true; $("f-signup").hidden = true; $("f-invite").hidden = true; $("f-org").hidden = false;
+    $("orgs").innerHTML = me.orgs.map((o) => `<button type="button" data-o="${h(o.id)}"><span><b>${h(o.name)}</b> <small>${h(o.code)}</small></span><small>${h(T("role." + o.role))}${o.id === me.org.id ? " ✓" : ""}</small></button>`).join("");
+    $("orgs").querySelectorAll("[data-o]").forEach((b) => {
+      b.onclick = async () => {
+        try { if (b.dataset.o !== me.org.id) await post("/auth/switch", { org_id: b.dataset.o }); location.replace(next); }
+        catch (x) { err(x.message); }
+      };
+    });
+  }
+  $("f-login").onsubmit = async (e) => {
+    e.preventDefault(); err("");
+    const b = e.target.querySelector("button"); b.disabled = true;
+    try { const r = await post("/auth/login", { email: $("l-email").value, password: $("l-pwd").value }); done(r.me); }
+    catch (x) { err(x.message); $("l-pwd").select(); }
+    finally { b.disabled = false; }
+  };
+  $("f-setup").onsubmit = async (e) => {
+    e.preventDefault(); err("");
+    if ($("s-pwd").value.length < 8) return err(T("err.short"));
+    if ($("s-pwd").value !== $("s-pwd2").value) return err(T("err.match"));
+    const b = e.target.querySelector("button"); b.disabled = true;
+    try { const r = await post("/auth/setup", { name: $("s-name").value, email: $("s-email").value, password: $("s-pwd").value }); done(r.me); }
+    catch (x) { err(x.message); }
+    finally { b.disabled = false; }
+  };
+  // an invitation link (/login.html?invite=...): accept a project shared by another organisation
+  const invite = new URLSearchParams(location.search).get("invite");
+  const join = new URLSearchParams(location.search).get("join");  // an organisation invites a member
+  let inv = null;
+  const fmt = (k, p) => T(k).replace(/\{(\w+)\}/g, (m, n) => (p[n] == null ? m : p[n]));
+  function showInvite() {
+    $("inv-sub").textContent = join ? `${fmt("join.sub", { org: inv.org.name, r: T("r." + inv.role) })} ${T(inv.has_account ? "inv.has" : "inv.new")}`
+      : `${fmt("inv.sub", { org: inv.org.name, p: inv.project_title, r: T("r." + inv.role) })} ${T(inv.has_account ? "inv.has" : "inv.new")}`;
+    $("i-email").value = inv.email;
+    $("inv-new").hidden = $("inv-new2").hidden = inv.has_account;
+    $("i-pwd-l").textContent = T(inv.has_account ? "inv.pwdHas" : "inv.pwdNew");
+    $("i-pwd").autocomplete = inv.has_account ? "current-password" : "new-password";
+    $("i-go").textContent = T(join ? (inv.has_account ? "join.goHas" : "join.goNew") : (inv.has_account ? "inv.goHas" : "inv.goNew"));
+  }
+  $("f-invite").onsubmit = async (e) => {
+    e.preventDefault(); err("");
+    if (!inv.has_account) {
+      if (!$("i-name").value.trim()) return err(T("err.name"));
+      if ($("i-pwd").value.length < 8) return err(T("err.short"));
+      if ($("i-pwd").value !== $("i-pwd2").value) return err(T("err.match"));
+    }
+    const b = $("i-go"); b.disabled = true;
+    try { await post(join ? "/auth/join" : "/auth/invite", { token: join || invite, name: $("i-name").value, password: $("i-pwd").value }); location.replace("/"); }
+    catch (x) { err(x.message); }
+    finally { b.disabled = false; }
+  };
+  texts();
+  // sign-up (when the server allows it)
+  let trialDays = 30;
+  function showSignup(on) {
+    $("f-login").hidden = on; $("f-signup").hidden = !on; err("");
+    $("su-sub").textContent = fmt("su.sub", { n: trialDays });
+    (on ? $("u-org") : $("l-email")).focus();
+  }
+  $("go-signup").onclick = (e) => { e.preventDefault(); showSignup(true); };
+  $("go-login").onclick = (e) => { e.preventDefault(); showSignup(false); };
+  $("lang").addEventListener("change", () => { $("su-sub").textContent = fmt("su.sub", { n: trialDays }); });
+  $("f-signup").onsubmit = async (e) => {
+    e.preventDefault(); err("");
+    if ($("u-pwd").value.length < 8) return err(T("err.short"));
+    if ($("u-pwd").value !== $("u-pwd2").value) return err(T("err.match"));
+    const b = e.target.querySelector("button"); b.disabled = true;
+    try { await post("/auth/signup", { org_name: $("u-org").value, name: $("u-name").value, email: $("u-email").value, password: $("u-pwd").value }); location.replace("/"); }
+    catch (x) { err(x.message); }
+    finally { b.disabled = false; }
+  };
+  if (invite || join) {
+    fetch(join ? "/auth/join?token=" + encodeURIComponent(join) : "/auth/invite?token=" + encodeURIComponent(invite)).then((r) => r.json()).then((j) => {
+      if (!j.ok) { err(T("inv.bad")); $("f-login").hidden = false; return; }
+      inv = join ? j.join : j.invite; $("f-invite").hidden = false; showInvite();
+      (inv.has_account ? $("i-pwd") : $("i-name")).focus();
+    }).catch(() => { err(T("err.net")); $("f-login").hidden = false; });
+    $("lang").addEventListener("change", () => { if (inv) showInvite(); });
+  } else fetch("/auth/status").then((r) => r.json()).then((s) => {
+    if (s.signed_in) { location.replace(next); return; }
+    $(s.setup_needed ? "f-setup" : "f-login").hidden = false;
+    $("to-signup").hidden = !s.signup_enabled || s.setup_needed;
+    if (s.trial_days) trialDays = s.trial_days;
+    if (s.signup_enabled && !s.setup_needed && location.hash === "#signup") { showSignup(true); return; }
+    (s.setup_needed ? $("s-name") : $("l-email")).focus();
+  }).catch(() => { err(T("err.net")); $("f-login").hidden = false; });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,188 @@
+<!doctype html>
+<!-- EtapX: the members of my organisation (tenancy.py, /org/*). Every member sees the list; the organisation's
+     administrators invite people (link valid 14 days, sent by e-mail when the server has an SMTP server),
+     change roles, remove members and revoke invitations. Also shows the organisation's plan (trial / subscribed). -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EtapX — Organisation</title>
+<script src="/i18n.js"></script>
+<script src="/version.js"></script>
+<script src="/auth.js"></script>
+<style>
+:root { --bg: #f4f6f8; --panel: #fff; --line: #dde3ea; --ink: #1b2530; --soft: #5f6b78; --accent: #1a56db; --hover: #eef3fb; --err: #c0392b; --ok: #1d7a45; --warn: #b45309; --red: #e30613; }
+:root[data-theme="dark"], :root[data-theme="etap"] { --bg: #12171d; --panel: #1b222b; --line: #2c3642; --ink: #e5eaf0; --soft: #95a2b0; --accent: #5b8def; --hover: #222b36; --err: #f87171; --ok: #4ade80; --warn: #fbbf24; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); font: 13.5px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; align-items: center; gap: 14px; padding: 10px 18px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.logo { font-size: 22px; font-weight: 800; font-style: italic; color: var(--red); }
+header h1 { font-size: 16px; margin: 0; } header .sp { flex: 1; } header a { color: var(--accent); text-decoration: none; }
+main { padding: 18px; max-width: 1100px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; align-items: start; }
+.box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.box + .box { margin-top: 18px; }
+.box h2 { font-size: 14px; margin: 0 0 10px; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--soft); padding: 6px 8px; border-bottom: 1px solid var(--line); }
+td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.badge { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11.5px; border: 1px solid var(--line); color: var(--soft); }
+.badge.adm { color: var(--accent); border-color: currentColor; } .badge.warn { color: var(--warn); border-color: currentColor; } .badge.off { color: var(--err); border-color: currentColor; } .badge.ok { color: var(--ok); border-color: currentColor; }
+label { display: block; font-size: 12px; color: var(--soft); font-weight: 600; margin: 9px 0 3px; }
+input, select { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--ink); font: inherit; }
+td select { width: auto; padding: 3px 6px; }
+button { font: inherit; }
+.primary { padding: 7px 14px; border: 0; border-radius: 7px; background: var(--accent); color: #fff; cursor: pointer; font-weight: 600; margin-top: 12px; }
+.lnk { border: 0; background: none; color: var(--accent); cursor: pointer; padding: 2px 4px; }
+.lnk.del { color: var(--err); }
+.msg { margin: 10px 0 0; font-size: 12.5px; word-break: break-all; } .msg.err { color: var(--err); } .msg.ok { color: var(--ok); }
+.hint { color: var(--soft); font-size: 12px; }
+.link { display: flex; gap: 6px; margin-top: 8px; } .link input { font-size: 12px; }
+.plan { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+[hidden] { display: none !important; }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header><span class="logo">etap</span><h1 id="h-title"></h1><span class="sp"></span><span class="hint" id="h-me"></span><a href="/" id="h-back"></a></header>
+<main>
+  <div>
+    <section class="box" id="plan"></section>
+    <section class="box" id="members"></section>
+    <section class="box" id="invites" hidden></section>
+  </div>
+  <aside class="box" id="side"></aside>
+</main>
+<script>
+(function () {
+  const TXT = {
+    fr: { title: "Organisation", back: "← Retour à EtapX", members: "Membres", invites: "Invitations en attente", name: "Nom", email: "E-mail", role: "Rôle",
+      lastLogin: "Dernière connexion", expires: "Expire le", role_admin: "Administrateur", role_member: "Membre", me: "vous", remove: "Retirer", resend: "Renvoyer", revoke: "Annuler",
+      invite: "Inviter un collègue", inviteHint: "La personne reçoit un lien valable 14 jours pour créer son compte et rejoindre l'organisation. Un compte existant est ajouté directement.",
+      send: "Inviter", added: "{e} est maintenant membre.", invited: "Invitation créée pour {e}.", mailed: "Un e-mail lui a été envoyé.", copyHint: "Aucun serveur d'e-mail configuré : copiez ce lien et transmettez-le à la personne.",
+      mailErr: "L'e-mail n'a pas pu partir ({x}) : copiez ce lien et transmettez-le.", copy: "Copier", copied: "Copié.", confirmRemove: "Retirer {e} de l'organisation ? Sa session s'arrête.",
+      notAdmin: "Seuls les administrateurs de l'organisation invitent et gèrent les membres.", planTitle: "Formule", trial: "Essai", subscribed: "Abonnement",
+      daysLeft: "{n} jour(s) restant(s), jusqu'au {d}", ended: "Essai terminé le {d} : vos données restent consultables mais ne peuvent plus être modifiées.", contact: "Pour vous abonner ou prolonger l'essai, contactez ETAP.",
+      subHint: "Organisation abonnée.", none: "Aucune.", expired: "expirée" },
+    en: { title: "Organisation", back: "← Back to EtapX", members: "Members", invites: "Pending invitations", name: "Name", email: "E-mail", role: "Role",
+      lastLogin: "Last sign-in", expires: "Expires on", role_admin: "Administrator", role_member: "Member", me: "you", remove: "Remove", resend: "Resend", revoke: "Cancel",
+      invite: "Invite a colleague", inviteHint: "The person gets a link valid for 14 days to create an account and join the organisation. An existing account is added at once.",
+      send: "Invite", added: "{e} is now a member.", invited: "Invitation created for {e}.", mailed: "An e-mail was sent.", copyHint: "No e-mail server configured: copy this link and pass it on.",
+      mailErr: "The e-mail could not be sent ({x}): copy this link and pass it on.", copy: "Copy", copied: "Copied.", confirmRemove: "Remove {e} from the organisation? Their session ends.",
+      notAdmin: "Only the organisation's administrators invite and manage members.", planTitle: "Plan", trial: "Trial", subscribed: "Subscription",
+      daysLeft: "{n} day(s) left, until {d}", ended: "Trial ended on {d}: your data stays readable but can no longer be changed.", contact: "To subscribe or extend the trial, contact ETAP.",
+      subHint: "Subscribed organisation.", none: "None.", expired: "expired" },
+    de: { title: "Organisation", back: "← Zurück zu EtapX", members: "Mitglieder", invites: "Offene Einladungen", name: "Name", email: "E-Mail", role: "Rolle",
+      lastLogin: "Letzte Anmeldung", expires: "Läuft ab am", role_admin: "Administrator", role_member: "Mitglied", me: "Sie", remove: "Entfernen", resend: "Erneut senden", revoke: "Zurückziehen",
+      invite: "Kollegen einladen", inviteHint: "Die Person erhält einen 14 Tage gültigen Link, um ein Konto anzulegen und beizutreten. Ein vorhandenes Konto wird sofort hinzugefügt.",
+      send: "Einladen", added: "{e} ist jetzt Mitglied.", invited: "Einladung für {e} erstellt.", mailed: "Eine E-Mail wurde gesendet.", copyHint: "Kein E-Mail-Server konfiguriert: Kopieren Sie diesen Link und geben Sie ihn weiter.",
+      mailErr: "Die E-Mail konnte nicht gesendet werden ({x}): Kopieren Sie den Link und geben Sie ihn weiter.", copy: "Kopieren", copied: "Kopiert.", confirmRemove: "{e} aus der Organisation entfernen? Die Sitzung endet.",
+      notAdmin: "Nur Administratoren der Organisation laden ein und verwalten Mitglieder.", planTitle: "Tarif", trial: "Testphase", subscribed: "Abonnement",
+      daysLeft: "Noch {n} Tag(e), bis {d}", ended: "Testphase am {d} beendet: Ihre Daten bleiben lesbar, können aber nicht mehr geändert werden.", contact: "Für ein Abonnement oder eine Verlängerung wenden Sie sich an ETAP.",
+      subHint: "Abonnierte Organisation.", none: "Keine.", expired: "abgelaufen" },
+    es: { title: "Organización", back: "← Volver a EtapX", members: "Miembros", invites: "Invitaciones pendientes", name: "Nombre", email: "Correo", role: "Rol",
+      lastLogin: "Último acceso", expires: "Caduca el", role_admin: "Administrador", role_member: "Miembro", me: "usted", remove: "Quitar", resend: "Reenviar", revoke: "Anular",
+      invite: "Invitar a un colega", inviteHint: "La persona recibe un enlace válido 14 días para crear su cuenta y unirse. Una cuenta existente se añade directamente.",
+      send: "Invitar", added: "{e} ya es miembro.", invited: "Invitación creada para {e}.", mailed: "Se le ha enviado un correo.", copyHint: "No hay servidor de correo configurado: copie este enlace y transmítalo.",
+      mailErr: "No se pudo enviar el correo ({x}): copie este enlace y transmítalo.", copy: "Copiar", copied: "Copiado.", confirmRemove: "¿Quitar a {e} de la organización? Su sesión termina.",
+      notAdmin: "Solo los administradores de la organización invitan y gestionan miembros.", planTitle: "Plan", trial: "Prueba", subscribed: "Suscripción",
+      daysLeft: "Quedan {n} día(s), hasta el {d}", ended: "Prueba terminada el {d}: sus datos siguen consultables pero ya no se pueden modificar.", contact: "Para suscribirse o prolongar la prueba, contacte con ETAP.",
+      subHint: "Organización suscrita.", none: "Ninguna.", expired: "caducada" },
+    it: { title: "Organizzazione", back: "← Torna a EtapX", members: "Membri", invites: "Inviti in sospeso", name: "Nome", email: "E-mail", role: "Ruolo",
+      lastLogin: "Ultimo accesso", expires: "Scade il", role_admin: "Amministratore", role_member: "Membro", me: "tu", remove: "Rimuovi", resend: "Reinvia", revoke: "Annulla",
+      invite: "Invita un collega", inviteHint: "La persona riceve un link valido 14 giorni per creare l'account e unirsi. Un account esistente viene aggiunto subito.",
+      send: "Invita", added: "{e} ora è membro.", invited: "Invito creato per {e}.", mailed: "È stata inviata un'e-mail.", copyHint: "Nessun server e-mail configurato: copia questo link e trasmettilo.",
+      mailErr: "Impossibile inviare l'e-mail ({x}): copia questo link e trasmettilo.", copy: "Copia", copied: "Copiato.", confirmRemove: "Rimuovere {e} dall'organizzazione? La sessione termina.",
+      notAdmin: "Solo gli amministratori dell'organizzazione invitano e gestiscono i membri.", planTitle: "Piano", trial: "Prova", subscribed: "Abbonamento",
+      daysLeft: "{n} giorno/i rimanenti, fino al {d}", ended: "Prova terminata il {d}: i dati restano consultabili ma non più modificabili.", contact: "Per abbonarti o prolungare la prova, contatta ETAP.",
+      subHint: "Organizzazione abbonata.", none: "Nessuno.", expired: "scaduto" },
+    ja: { title: "組織", back: "← EtapX に戻る", members: "メンバー", invites: "保留中の招待", name: "名前", email: "メール", role: "役割",
+      lastLogin: "最終サインイン", expires: "有効期限", role_admin: "管理者", role_member: "メンバー", me: "あなた", remove: "削除", resend: "再送", revoke: "取り消し",
+      invite: "同僚を招待", inviteHint: "相手には 14 日間有効なリンクが届き、アカウントを作成して参加できます。既存のアカウントはすぐに追加されます。",
+      send: "招待", added: "{e} がメンバーになりました。", invited: "{e} への招待を作成しました。", mailed: "メールを送信しました。", copyHint: "メールサーバーが未設定です。このリンクをコピーして渡してください。",
+      mailErr: "メールを送信できませんでした（{x}）。リンクをコピーして渡してください。", copy: "コピー", copied: "コピーしました。", confirmRemove: "{e} を組織から削除しますか？セッションは終了します。",
+      notAdmin: "メンバーの招待と管理は組織の管理者のみが行えます。", planTitle: "プラン", trial: "トライアル", subscribed: "サブスクリプション",
+      daysLeft: "残り {n} 日（{d} まで）", ended: "トライアルは {d} に終了しました。データは閲覧できますが変更できません。", contact: "契約またはトライアル延長は ETAP にお問い合わせください。",
+      subHint: "契約済みの組織です。", none: "なし。", expired: "期限切れ" },
+    zh: { title: "组织", back: "← 返回 EtapX", members: "成员", invites: "待处理的邀请", name: "姓名", email: "电子邮件", role: "角色",
+      lastLogin: "最后登录", expires: "到期", role_admin: "管理员", role_member: "成员", me: "您", remove: "移除", resend: "重新发送", revoke: "撤销",
+      invite: "邀请同事", inviteHint: "对方会收到有效期 14 天的链接，用于创建账户并加入组织。已有账户会直接添加。",
+      send: "邀请", added: "{e} 已成为成员。", invited: "已为 {e} 创建邀请。", mailed: "已发送电子邮件。", copyHint: "未配置邮件服务器：请复制此链接并转交对方。",
+      mailErr: "邮件发送失败（{x}）：请复制此链接并转交对方。", copy: "复制", copied: "已复制。", confirmRemove: "将 {e} 从组织中移除？其会话将结束。",
+      notAdmin: "只有组织管理员可以邀请和管理成员。", planTitle: "方案", trial: "试用", subscribed: "订阅",
+      daysLeft: "剩余 {n} 天，至 {d}", ended: "试用已于 {d} 结束：数据仍可查看，但不能再修改。", contact: "如需订阅或延长试用，请联系 ETAP。",
+      subHint: "已订阅的组织。", none: "无。", expired: "已过期" },
+  };
+  const lang = () => (typeof PREFS !== "undefined" && TXT[PREFS.lang] ? PREFS.lang : "fr");
+  const T = (k, p) => { let s = (TXT[lang()] || TXT.en)[k] || TXT.en[k] || k; if (p) s = s.replace(/\{(\w+)\}/g, (m, n) => (p[n] == null ? m : p[n])); return s; };
+  const $ = (id) => document.getElementById(id);
+  const h = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const loc = () => (typeof currentLocale === "function" ? currentLocale() : undefined);
+  const when = (ts) => (ts ? new Date(ts * 1000).toLocaleString(loc()) : "—");
+  const day = (ts) => (ts ? new Date(ts * 1000).toLocaleDateString(loc()) : "—");
+  let D = null, last = null;  // the list; the last invitation (its link, shown once)
+  async function api(method, url, body) {
+    const r = await fetch(url, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+    const j = await r.json().catch(() => ({}));
+    if (!j.ok) throw new Error((j.errors && j.errors[0] && j.errors[0].message) || `HTTP ${r.status}`);
+    return j;
+  }
+  const load = async () => { D = await api("GET", "/org/members"); };
+  function render() {
+    document.documentElement.lang = lang();
+    $("h-title").textContent = `${T("title")} — ${D.org.name}`; $("h-back").textContent = T("back");
+    const me = window.ELECTRA_SESSION;
+    $("h-me").textContent = me ? (me.user.name || me.user.email) : "";
+    const o = D.org;
+    $("plan").innerHTML = `<h2>${h(T("planTitle"))}</h2><div class="plan">${o.plan === "trial"
+      ? `<span class="badge ${o.read_only ? "off" : "warn"}">${h(T("trial"))}</span><span>${h(o.read_only ? T("ended", { d: day(o.trial_ends) }) : T("daysLeft", { n: o.trial_days_left, d: day(o.trial_ends) }))}</span><span class="hint">${h(T("contact"))}</span>`
+      : `<span class="badge ok">${h(T("subscribed"))}</span><span class="hint">${h(T("subHint"))}</span>`}</div>`;
+    const adm = D.admin;
+    $("members").innerHTML = `<h2>${h(T("members"))} (${D.members.length})</h2><table><thead><tr><th>${h(T("name"))}</th><th>${h(T("email"))}</th><th>${h(T("role"))}</th><th>${h(T("lastLogin"))}</th>${adm ? "<th></th>" : ""}</tr></thead><tbody>
+      ${D.members.map((m) => `<tr><td>${h(m.name || "—")}${m.id === D.me ? ` <span class="hint">(${h(T("me"))})</span>` : ""}</td><td>${h(m.email)}</td>
+        <td>${adm ? `<select data-role="${h(m.id)}">${["member", "admin"].map((r) => `<option value="${r}"${m.role === r ? " selected" : ""}>${h(T("role_" + r))}</option>`).join("")}</select>`
+          : `<span class="badge${m.role === "admin" ? " adm" : ""}">${h(T("role_" + m.role))}</span>`}</td>
+        <td>${h(when(m.last_login))}</td>${adm ? `<td><button type="button" class="lnk del" data-rm="${h(m.id)}" data-e="${h(m.email)}">${h(T("remove"))}</button></td>` : ""}</tr>`).join("")}</tbody></table>
+      <p class="msg" id="m-msg"></p>`;
+    $("invites").hidden = !adm;
+    if (adm) $("invites").innerHTML = `<h2>${h(T("invites"))}</h2>${D.invites.length ? `<table><thead><tr><th>${h(T("email"))}</th><th>${h(T("role"))}</th><th>${h(T("expires"))}</th><th></th></tr></thead><tbody>
+      ${D.invites.map((i) => `<tr><td>${h(i.email)}</td><td>${h(T("role_" + i.role))}</td><td>${h(day(i.expires_at))}${i.status === "expired" ? ` <span class="badge off">${h(T("expired"))}</span>` : ""}</td>
+        <td><button type="button" class="lnk" data-resend="${h(i.id)}">${h(T("resend"))}</button><button type="button" class="lnk del" data-revoke="${h(i.id)}">${h(T("revoke"))}</button></td></tr>`).join("")}</tbody></table>` : `<p class="hint">${h(T("none"))}</p>`}`;
+    $("side").innerHTML = adm ? `<h2>${h(T("invite"))}</h2><p class="hint">${h(T("inviteHint"))}</p>
+      <label for="i-email">${h(T("email"))}</label><input type="email" id="i-email" autocomplete="off">
+      <label for="i-role">${h(T("role"))}</label><select id="i-role">${["member", "admin"].map((r) => `<option value="${r}">${h(T("role_" + r))}</option>`).join("")}</select>
+      <button type="button" class="primary" id="i-go">${h(T("send"))}</button><div id="i-out"></div>` : `<p class="hint">${h(T("notAdmin"))}</p>`;
+    if (last) showLast();
+    wire();
+  }
+  function showLast() {
+    const out = $("i-out"); if (!out) return;
+    const r = last;
+    if (r.added) { out.innerHTML = `<p class="msg ok">${h(T("added", { e: r.added.email }))}</p>`; return; }
+    const note = r.mailed ? T("mailed") : r.mail_error ? T("mailErr", { x: r.mail_error }) : T("copyHint");
+    out.innerHTML = `<p class="msg ok">${h(T("invited", { e: r.invite.email }))} ${h(r.mailed ? note : "")}</p>${r.mailed ? "" : `<p class="msg${r.mail_error ? " err" : ""}">${h(note)}</p>
+      <div class="link"><input readonly id="i-link" value="${h(r.invite_url)}"><button type="button" class="lnk" id="i-copy">${h(T("copy"))}</button></div>`}`;
+    if ($("i-copy")) $("i-copy").onclick = async () => { try { await navigator.clipboard.writeText(r.invite_url); } catch (e) { $("i-link").select(); document.execCommand("copy"); } $("i-copy").textContent = T("copied"); };
+  }
+  function fail(x, where) { const m = $(where || "m-msg"); if (m) { m.className = "msg err"; m.textContent = x.message; } }
+  function wire() {
+    document.querySelectorAll("[data-role]").forEach((s) => { s.onchange = async () => { try { await api("POST", `/org/members/${s.dataset.role}`, { role: s.value }); } catch (x) { fail(x); } await load(); render(); }; });
+    document.querySelectorAll("[data-rm]").forEach((b) => { b.onclick = async () => {
+      if (!confirm(T("confirmRemove", { e: b.dataset.e }))) return;
+      try { await api("DELETE", `/org/members/${b.dataset.rm}`); await load(); render(); } catch (x) { fail(x); } }; });
+    document.querySelectorAll("[data-revoke]").forEach((b) => { b.onclick = async () => { try { await api("DELETE", `/org/invites/${b.dataset.revoke}`); last = null; await load(); render(); } catch (x) { fail(x); } }; });
+    document.querySelectorAll("[data-resend]").forEach((b) => { b.onclick = async () => { try { last = await api("POST", `/org/invites/${b.dataset.resend}/resend`); await load(); render(); } catch (x) { fail(x); } }; });
+    if ($("i-go")) $("i-go").onclick = async () => {
+      try { last = await api("POST", "/org/members/invite", { email: $("i-email").value, role: $("i-role").value }); await load(); render(); }
+      catch (x) { $("i-out").innerHTML = `<p class="msg err">${h(x.message)}</p>`; }
+    };
+  }
+  window.addEventListener("storage", (e) => {
+    if (typeof PREF_KEY === "undefined" || e.key !== PREF_KEY) return;
+    try { Object.assign(PREFS, JSON.parse(localStorage.getItem(PREF_KEY) || "{}")); } catch (x) { /* none */ }
+    if (D) render();
+  });
+  load().then(render).catch((x) => { $("members").textContent = x.message; });
+})();
+</script>
+</body>
+</html>

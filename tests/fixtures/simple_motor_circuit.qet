@@ -1,0 +1,73 @@
+<project title="simple_motor_circuit" version="0.80">
+    <properties>
+        <property show="1" name="savedfilename">simple_motor_circuit</property>
+    </properties>
+    <newdiagrams>
+        <border rows="8" cols="17" rowsize="80" colsize="60"/>
+        <conductors type="multi" formula="%f"/>
+        <report label="%f-%l%c"/>
+    </newdiagrams>
+    <diagram title="Circuit moteur" order="1" cols="17" rows="8">
+        <defaultconductor type="multi"/>
+        <images/>
+        <elements>
+            <element type="embed://import/elements/PROTECTION/Disjoncteur.elmt" uuid="{q1-0000-0000-0000-000000000001}" x="0" y="0" z="0" orientation="0" prefix="" freezeLabel="false">
+                <terminals>
+                    <terminal id="0" name="L1_in" x="0" y="-16" orientation="0" number="1" nameHidden="0"/>
+                    <terminal id="1" name="L1_out" x="0" y="16" orientation="2" number="2" nameHidden="0"/>
+                    <terminal id="2" name="L2_in" x="20" y="-16" orientation="0" number="3" nameHidden="0"/>
+                    <terminal id="3" name="L3_in" x="40" y="-16" orientation="0" number="5" nameHidden="0"/>
+                </terminals>
+                <elementInformations>
+                    <elementInformation show="1" name="label">Q1</elementInformation>
+                </elementInformations>
+                <inputs/>
+                <dynamic_texts/>
+                <texts_groups/>
+            </element>
+            <element type="embed://import/elements/COMMANDE/Contacteur.elmt" uuid="{k1-0000-0000-0000-000000000002}" x="0" y="100" z="0" orientation="0" prefix="" freezeLabel="false">
+                <terminals>
+                    <terminal id="4" name="pole_in" x="0" y="-16" orientation="0" number="1" nameHidden="0"/>
+                    <terminal id="5" name="pole_out" x="0" y="16" orientation="2" number="2" nameHidden="0"/>
+                    <terminal id="6" name="aux13" x="20" y="-16" orientation="0" number="13" nameHidden="0"/>
+                    <terminal id="7" name="aux14" x="20" y="16" orientation="2" number="14" nameHidden="0"/>
+                </terminals>
+                <elementInformations>
+                    <elementInformation show="1" name="label">K1</elementInformation>
+                </elementInformations>
+                <inputs/>
+                <dynamic_texts/>
+                <texts_groups/>
+            </element>
+            <element type="embed://import/elements/PROTECTION/Relais_thermique.elmt" uuid="{f1-0000-0000-0000-000000000003}" x="0" y="200" z="0" orientation="0" prefix="" freezeLabel="false">
+                <terminals>
+                    <terminal id="8" name="in" x="0" y="-16" orientation="0" number="1" nameHidden="0"/>
+                    <terminal id="9" name="out" x="0" y="16" orientation="2" number="2" nameHidden="0"/>
+                </terminals>
+                <elementInformations>
+                    <elementInformation show="1" name="label">F1</elementInformation>
+                </elementInformations>
+                <inputs/>
+                <dynamic_texts/>
+                <texts_groups/>
+            </element>
+            <element type="embed://import/elements/MOTEUR/Moteur_triphase.elmt" uuid="{m1-0000-0000-0000-000000000004}" x="0" y="300" z="0" orientation="0" prefix="" freezeLabel="false">
+                <terminals>
+                    <terminal id="10" name="in" x="0" y="-16" orientation="0" number="1" nameHidden="0"/>
+                </terminals>
+                <elementInformations>
+                    <elementInformation show="1" name="label">M1</elementInformation>
+                </elementInformations>
+                <inputs/>
+                <dynamic_texts/>
+                <texts_groups/>
+            </element>
+        </elements>
+        <conductors>
+            <conductor terminal1="1" terminal2="4" type="multi" num="101" cable=""/>
+            <conductor terminal1="5" terminal2="8" type="multi" num="102" cable=""/>
+            <conductor terminal1="9" terminal2="10" type="multi" num="103" cable=""/>
+        </conductors>
+    </diagram>
+    <collection/>
+</project>
